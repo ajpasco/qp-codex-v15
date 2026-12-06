@@ -313,6 +313,100 @@ test("returning to a tab loads the poll immediately while the entry request is p
   await expectCounts(tally(page), [0, 0]);
 });
 
+test("an overlapping read can recover the tally after the entry deadline", async ({ page, request }) => {
+  const { path, api, snapshot } = await publish(request);
+  await freezeClock(page);
+  const held = await holdSnapshots(page, api);
+  await page.goto(path);
+  await held.read(0);
+  await page.clock.runFor(8_000);
+  const overlapping = await held.read(4);
+  await page.clock.runFor(2_000);
+  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+
+  await page.clock.runFor(500);
+  await send(overlapping, snapshot);
+  await expectCounts(tally(page), [0, 0]);
+  await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
+});
+
+test("entry service errors keep visible ticks and tab-return recovery active", async ({ page, request }) => {
+  const { path, api, snapshot } = await publish(request);
+  await freezeClock(page);
+  const held = await holdSnapshots(page, api);
+  let recovering = false;
+  await page.route("**" + api, (route) => recovering ? route.fallback() : route.fulfill({ status: 503 }));
+  await page.goto(path);
+  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+
+  recovering = true;
+  await page.clock.runFor(2_000);
+  await held.read(0);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.clock.runFor(2_000);
+  expect(held.requests).toHaveLength(1);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await send(await held.read(1), snapshot);
+  await expectCounts(tally(page), [0, 0]);
+});
+
+test("Retry invalidates a read that was still eligible after the entry deadline", async ({ page, request }) => {
+  const { path, api, snapshot } = await publish(request);
+  await freezeClock(page);
+  const held = await holdSnapshots(page, api);
+  await page.goto(path);
+  await held.read(0);
+  await page.clock.runFor(8_000);
+  const previousAttempt = await held.read(4);
+  await page.clock.runFor(2_000);
+  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+  const postDeadline = await holdSnapshots(page, api);
+  await page.clock.runFor(2_000);
+  const afterDeadline = await postDeadline.read(0);
+
+  await page.route("**" + api, (route) => send(route, snapshot), { times: 1 });
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expectCounts(tally(page), [0, 0]);
+  await afterDeadline.fulfill({ status: 404 });
+  await send(previousAttempt, { ...snapshot, revision: 2, question: "Previous attempt" });
+  await page.clock.runFor(2_000);
+  await send(await postDeadline.read(1), snapshot);
+  await expect(page.getByRole("heading", { name: question })).toBeVisible();
+  await expectCounts(tally(page), [0, 0]);
+});
+
+test("the tally header shows last known counts and restores its live indicator", async ({ page, request }) => {
+  const { path, api, snapshot } = await publish(request);
+  const withVotes = {
+    ...snapshot,
+    options: snapshot.options.map((option) => ({ ...option, count: 625 })),
+  };
+  await freezeClock(page);
+  const held = await holdSnapshots(page, api);
+  const serveInitial = (route: Route) => send(route, withVotes);
+  await page.route("**" + api, serveInitial);
+  await page.goto(path);
+  await expect(tally(page).getByText("1,250 votes", { exact: true })).toBeVisible();
+  await page.unroute("**" + api, serveInitial);
+  const header = page.locator("header");
+  const liveText = page.viewportSize()?.width === 390 ? "Live · 1,250 votes" : "Live results";
+  const live = header.getByText(liveText, { exact: true });
+  const lastKnown = header.getByText("Last known · 1,250 votes", { exact: true });
+
+  await page.clock.runFor(10_000);
+  await expect(lastKnown).toBeVisible();
+  await expect(live).toBeHidden();
+  await send(await held.read(4), withVotes);
+  await expect(live).toBeVisible();
+  await expect(lastKnown).toBeHidden();
+});
+
 test("an explicit retry supersedes earlier reads and navigation ends the old view", async ({ page, request }) => {
   const { path, api } = await publish(request);
   const next = await publish(request, "The next poll");
