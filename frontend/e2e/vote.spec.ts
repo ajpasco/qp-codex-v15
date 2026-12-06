@@ -21,6 +21,10 @@ function submit(page: Page) {
   return page.getByRole("button", { name: "Submit vote" });
 }
 
+function ballot(page: Page) {
+  return page.getByRole("group", { name: "Choose one option.", exact: true });
+}
+
 async function expectTarget(target: Locator) {
   const bounds = await target.boundingBox();
   expect(bounds?.width).toBeGreaterThanOrEqual(44);
@@ -42,7 +46,7 @@ test("the ballot supports keyboard selection, validation, and a pending vote", a
   await page.route("**" + apiPath + "/votes", (route) => { pending = route; submissions++; });
   await page.goto(path);
 
-  const group = page.getByRole("group", { name: "Choose one option.", exact: true });
+  const group = ballot(page);
   const [first, second] = choices.map((name) => group.getByRole("radio", { name }));
   await expect(submit(page)).toBeEnabled();
   await expectTarget(first);
@@ -59,7 +63,7 @@ test("the ballot supports keyboard selection, validation, and a pending vote", a
   await page.keyboard.press("Tab");
   await expect(submit(page)).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("alert")).toHaveText("Choose an option to vote.");
+  await expect(group.getByRole("alert")).toHaveText("Choose an option to vote.");
   await expect(first).toBeFocused();
   expect(submissions).toBe(0);
 
@@ -165,18 +169,19 @@ test("a service failure and a lost acknowledgement preserve a choice for safe re
     if (attempts === 3) await route.continue();
   });
   const selection = page.getByRole("radio", { name: choices[0] });
+  const alert = ballot(page).getByRole("alert");
   await selection.click();
   await submit(page).click();
-  await expect(page.getByRole("alert")).toHaveText(voteFailure);
+  await expect(alert).toHaveText(voteFailure);
   await expect(selection).toBeChecked();
   const retry = page.getByRole("button", { name: "Try again" });
   await retry.click();
   await expect.poll(() => committed).toBe(true);
   await page.clock.runFor(9999);
   await expect(page.getByRole("button", { name: "Submitting vote…" })).toBeDisabled();
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(alert).toHaveCount(0);
   await page.clock.runFor(1);
-  await expect(page.getByRole("alert")).toHaveText(voteFailure);
+  await expect(alert).toHaveText(voteFailure);
   await expect(selection).toBeChecked();
   await retry.click();
   await expectReceipt(page, choices[0], "1 vote");
