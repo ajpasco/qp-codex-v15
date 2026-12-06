@@ -17,12 +17,17 @@ export function Icon({ name }: { name: keyof typeof marks }) {
   return <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">{marks[name]}</svg>;
 }
 
-export function PollShell({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
+export function PollShell({ children, wide = false, headerStatus }: {
+  children: ReactNode;
+  wide?: boolean;
+  headerStatus?: ReactNode;
+}) {
   return (
     <main className={wide ? "workspace workspace-wide" : "workspace"}>
       <div className="poll-panel">
         <header className="app-bar">
           <span className="wordmark"><span className="brand-mark"><Icon name="poll" /></span>Quick Poll</span>
+          {headerStatus}
         </header>
         {children}
       </div>

@@ -32,7 +32,8 @@ async function expectTarget(target: Locator) {
 }
 
 async function expectReceipt(page: Page, choice: string, total: string) {
-  await expect(page.getByRole("status")).toHaveText("Your vote is counted. You chose " + choice + ".");
+  const receipt = page.getByRole("status").filter({ hasText: "Your vote is counted." });
+  await expect(receipt).toHaveText("Your vote is counted. You chose " + choice + ".");
   await expect(page.getByRole("radio")).toHaveCount(0);
   await expect(submit(page)).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Ballot", exact: true })).toBeVisible();

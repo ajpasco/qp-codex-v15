@@ -1,0 +1,45 @@
+.staleNotice {
+  margin-bottom: 16px;
+}
+
+.headerStatus {
+  margin-inline-start: auto;
+  padding-inline-start: 8px;
+  color: var(--soft);
+  font-size: var(--small);
+  font-weight: 700;
+  text-align: right;
+}
+
+.liveStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.liveStatus::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  flex: 0 0 8px;
+  border-radius: 50%;
+  background: var(--green);
+}
+
+.lastKnown {
+  color: #71450d;
+}
+
+.livePhone {
+  display: none;
+}
+
+@media (max-width: 480px) {
+  .liveDesktop {
+    display: none;
+  }
+
+  .livePhone {
+    display: inline;
+  }
+}

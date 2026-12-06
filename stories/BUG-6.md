@@ -21,3 +21,5 @@ Match the approved type and share-field styling on the create and share screens.
 STR-1 QA saw system fonts and a shaded, wrapping share field where the mockup used different fonts and a white, single-line field.
 
 STR-2 QA also saw the system font on the ballot in place of Rubik for the question and Nunito Sans for the choices. Verify question wrapping and choice typography on the ballot at both widths when fixing the shared fonts.
+
+STR-3 QA reproduced the system-font mismatch on the live and stale tally, including different question wrapping at 390 and 1280 pixels. Include both tally states in the typography check.

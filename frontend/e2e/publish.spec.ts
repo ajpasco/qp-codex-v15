@@ -263,12 +263,13 @@ test("direct links handle missing polls, service errors and ten-second retry dea
   await page.goto("/p/00000000-0000-4000-8000-000000000001");
   await expect(page.getByText("This poll is unavailable.", { exact: true })).toBeVisible();
   let attempts = 0;
+  let serveSnapshot = false;
   await page.clock.install();
   await page.clock.pauseAt(new Date(Date.now() + 1000));
   await page.route("**/api/polls/*", async (route) => {
     attempts++;
     if (attempts === 1) await route.fulfill({ status: 503 });
-    if (attempts === 3) await route.fulfill({
+    if (serveSnapshot) await route.fulfill({
       json: { question, revision: 1, options: [{ id: "one", label: choices[0], count: 0 }, { id: "two", label: choices[1], count: 1 }] },
     });
   });
@@ -281,11 +282,15 @@ test("direct links handle missing polls, service errors and ten-second retry dea
   expect(await page.getByText(loadFailure, { exact: true }).count()).toBe(0);
   await page.clock.runFor(1);
   await expect(page.getByText(loadFailure, { exact: true })).toBeVisible();
+  serveSnapshot = true;
   await retry.click();
   await expect(page.getByRole("heading", { name: question })).toBeVisible();
   await expect(page.getByText("1 vote", { exact: true })).toBeVisible();
-  await page.goto("/p/00000000-0000-4000-8000-000000000004");
-  await expect.poll(() => attempts).toBe(4);
+  serveSnapshot = false;
+  const unansweredId = "00000000-0000-4000-8000-000000000004";
+  const unanswered = page.waitForRequest((request) => request.url().endsWith("/api/polls/" + unansweredId));
+  await page.goto("/p/" + unansweredId);
+  await unanswered;
   await page.clock.runFor(10000);
   await expect(page.getByText(loadFailure, { exact: true })).toBeVisible();
   await expect(retry).toBeEnabled();
