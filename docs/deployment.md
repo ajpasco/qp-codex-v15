@@ -5,7 +5,7 @@ The founder selects and operates the host. This repository supplies the build an
 ## Prepare the HTTPS entry point
 
 - Terminate TLS at the public entry point. Route `/api/*` unchanged to private FastAPI and all other paths to Next.js. Keep direct navigation to `/` and `/p/{id}` working. Keep `/version`, `/api/version`, `/api/health` and poll API responses out of CDN and ingress caches.
-- Run PostgreSQL 18.7 on durable private storage. Use restricted credentials for runtime access and authorized migration and backup credentials for their respective jobs. Supply the connection URI through the host's secret store, with TLS parameters appropriate to the database connection.
+- Run PostgreSQL 18.7 on durable private storage. Use restricted credentials for runtime access and authorized migration and backup credentials for their respective jobs. Grant the API role `SELECT` on `public.alembic_version` and `public.schema_compatibility` for readiness. Supply the connection URI through the host's secret store, with TLS parameters appropriate to the database connection.
 - Supply `PUBLIC_ORIGIN` as the canonical HTTPS origin, without a trailing slash. Inject `DATABASE_URL` into FastAPI and Alembic and into the backup job with its own connection permissions. Inject `BACKUP_DIR` only into backup jobs. Package both services with the full `RELEASE_SHA` resolved from the same approved revision. Build production Next.js with `API_ORIGIN` unset and route the API at the ingress.
 - Configure ingress and service request logs with request ID, route template, status and duration. For API traffic the ingress can record FastAPI's response `X-Request-ID`. Disable raw URL, query, header and body logging, including default ingress access logs that include those fields.
 - When the host is selected, connect its built-in isolated pull request previews with a database per preview and preview-only settings. Put any required preview deployment workflow in a separate deploy workflow PR after the batch.
@@ -33,6 +33,8 @@ unset API_ORIGIN
 3. Switch traffic when both services are ready. On the public origin run `bash ops/deployed-commit` and compare its full SHA to the approved commit. Then run `bash ops/live-check` to check the home route and the database through that origin.
 4. Monitor the home and database probes, 5xx response rate, tally request latency and scheduled backup results. Investigate persistent readiness failures before sending traffic to a new instance.
 
+Rehearse the current and incoming API packages against the migrated schema before applying the migration in production. A migration that supports a preceding package records a row in `public.schema_compatibility` in the same transaction. Set `installed_revision` to the new Alembic revision and `compatible_revision` to the packaged revision that the rehearsal verified. Add a row for each distinct packaged revision you intend to support during rollout and rollback. Remove rows for that installed revision if downgrading it. Readiness checks the single installed revision and accepts the package when its revision matches or has a compatibility row for that installed revision.
+
 ## Accept the public release
 
 Once the poll journeys are present, exercise them on the actual HTTPS URL in current desktop Chrome, Android Chrome, macOS Safari and iOS Safari. Keep the device, browser, revision and result in the acceptance record.
@@ -43,7 +45,7 @@ Once the poll journeys are present, exercise them on the actual HTTPS URL in cur
 
 ## Restore and roll back
 
-For an application rollback, verify the preceding packages' readiness against a disposable copy of the current schema. The API checks its packaged migration head. If the packages are compatible, drain traffic from the failed revision and redeploy both preceding packages together against the current database. Verify that the public version endpoints agree on the rollback SHA and repeat the live check and smoke journeys.
+For an application rollback, verify the preceding packages against a disposable copy of the current schema. Check that `/api/health` succeeds and exercise the supported journeys. If verification passes, drain traffic from the failed revision and redeploy both preceding packages together against the current database. Verify that the public version endpoints agree on the rollback SHA and repeat the live check and smoke journeys.
 
 For database recovery, stop new writes and drain transactions. Preserve the stopped source and its final committed state. Create a separate empty PostgreSQL database with the required owner and extensions, and restore as an authorized role. Use a private PostgreSQL service file or the host's secret settings for `quick_poll_recovery`.
 

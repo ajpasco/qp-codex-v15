@@ -10,6 +10,21 @@ from app.schemas import HealthResponse, VersionResponse
 
 router = APIRouter(prefix="/api")
 probe_slots = BoundedSemaphore(5)
+READINESS_QUERY = text("""
+    WITH installed AS (
+        SELECT min(version_num) AS revision
+        FROM public.alembic_version
+        HAVING count(*) = 1
+    )
+    SELECT EXISTS (
+        SELECT 1 FROM installed
+        WHERE revision = :packaged_revision OR EXISTS (
+            SELECT 1 FROM public.schema_compatibility AS compatibility
+            WHERE compatibility.installed_revision = installed.revision
+              AND compatibility.compatible_revision = :packaged_revision
+        )
+    )
+""")
 
 
 def database_is_ready(request: Request) -> bool:
@@ -19,8 +34,9 @@ def database_is_ready(request: Request) -> bool:
     try:
         with open_session(request) as session, session.begin():
             session.execute(text("SET LOCAL statement_timeout = '1000ms'"))
-            revisions = session.scalars(text("SELECT version_num FROM public.alembic_version"))
-            return set(revisions) == {request.app.state.migration_head}
+            return bool(session.scalar(READINESS_QUERY, {
+                "packaged_revision": request.app.state.migration_head,
+            }))
     except SQLAlchemyError:
         return False
     finally:
