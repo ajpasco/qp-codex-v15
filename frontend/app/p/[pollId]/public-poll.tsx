@@ -71,26 +71,26 @@ export function PublicPoll({ pollId }: { pollId: string }) {
 
     function scheduleRefresh() {
       window.clearInterval(refreshTimer);
-      if (lastSuccess.current && document.visibilityState === "visible") {
+      if (document.visibilityState === "visible") {
         refreshTimer = window.setInterval(() => { void readSnapshot(); }, POLL_REFRESH_MS);
       }
     }
 
     function onVisibilityChange() {
       scheduleRefresh();
-      if (lastSuccess.current && document.visibilityState === "visible") {
+      if (document.visibilityState === "visible") {
         updateStaleness();
         void readSnapshot();
       }
     }
 
-    async function readSnapshot() {
+    async function readSnapshot(entryRead = false) {
       if (controller.signal.aborted) return;
       const response = await loadPoll(pollId, controller.signal);
       if (controller.signal.aborted) return;
 
       const previous = lastSuccess.current;
-      if (response.kind === "unavailable" || (response.kind === "failed" && !previous)) {
+      if (response.kind === "unavailable" || (entryRead && response.kind === "failed" && !previous)) {
         stop();
         setResult(response);
         return;
@@ -102,13 +102,12 @@ export function PublicPoll({ pollId }: { pollId: string }) {
       lastSuccess.current = { revision, receivedAt: performance.now() };
       if (!previous || revision > previous.revision) setResult(response);
       updateStaleness();
-      if (!previous) scheduleRefresh();
     }
 
     document.addEventListener("visibilitychange", onVisibilityChange);
     scheduleRefresh();
     updateStaleness();
-    void readSnapshot();
+    void readSnapshot(true);
     return stop;
   }, [pollId, attempt]);
 
