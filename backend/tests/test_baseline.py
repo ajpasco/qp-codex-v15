@@ -2,6 +2,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from threading import Event
 from time import monotonic
 from uuid import UUID
 
@@ -81,6 +82,35 @@ def test_connection_failure_and_request_logs(settings_env, monkeypatch, capsys):
     assert events[1]["route"] == "unmatched"
 
 
+def test_readiness_deadline_includes_connection_setup(settings_env, monkeypatch):
+    from app.main import create_app
+
+    migrate()
+    connecting = Event()
+    resume = Event()
+    app = create_app()
+    with TestClient(app) as client:
+        connect = app.state.engine.dialect.connect
+
+        def delayed_connect(*args, **kwargs):
+            connecting.set()
+            resume.wait(5)
+            return connect(*args, **kwargs)
+
+        monkeypatch.setattr(app.state.engine.dialect, "connect", delayed_connect)
+        try:
+            start = monotonic()
+            response = client.get("/api/health")
+            assert connecting.is_set()
+            assert monotonic() - start < 4
+            assert response.status_code == 503
+            assert response.json() == {"status": "unavailable"}
+        finally:
+            resume.set()
+
+        assert client.get("/api/health").status_code == 200
+
+
 @pytest.mark.parametrize(
     "missing", ["PUBLIC_ORIGIN", "DATABASE_URL", "RELEASE_SHA"]
 )
@@ -117,3 +147,20 @@ def test_invalid_settings_do_not_echo_values(settings_env, monkeypatch):
     assert private not in diagnostic
     assert "http://poll.test" not in diagnostic
     assert "0" * 40 not in diagnostic
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("PUBLIC_ORIGIN", "https://example.com."),
+        ("DATABASE_URL", "postgresql://probe@placeholder.invalid./quick_poll"),
+    ],
+)
+def test_production_startup_rejects_qualified_placeholder_hosts(
+    settings_env, monkeypatch, name, value
+):
+    from app.main import create_app
+
+    monkeypatch.setenv(name, value)
+    with pytest.raises(SystemExit, match=f"^Invalid or missing settings: {name}$"):
+        create_app()
