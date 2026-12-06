@@ -8,7 +8,13 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app.db import request_session
-from app.schemas import PollSnapshot, PublishResponse
+from app.schemas import (
+    PersonalPoll,
+    PollSnapshot,
+    PublishResponse,
+    VoteRequest,
+    VoteResponse,
+)
 from app.services import polls
 
 router = APIRouter(prefix="/api/polls")
@@ -31,7 +37,7 @@ def same_origin(request: Request) -> bool:
     )
 
 
-async def publication_json(request: Request) -> object:
+async def poll_json(request: Request) -> object:
     if not same_origin(request):
         raise HTTPException(403, "cross_origin")
     if request.headers.get("content-type", "").partition(";")[0].strip().lower() != "application/json":
@@ -42,10 +48,21 @@ async def publication_json(request: Request) -> object:
         raise HTTPException(422, "invalid_submission") from exc
 
 
+def share_uuid(poll_id: str) -> UUID:
+    try:
+        return UUID(poll_id)
+    except ValueError as exc:
+        raise HTTPException(404, "poll_unavailable") from exc
+
+
+ShareId = Annotated[UUID, Depends(share_uuid)]
+PollJson = Annotated[object, Depends(poll_json)]
+
+
 @router.post("", status_code=201, response_model=PublishResponse)
 def publish_poll(
     request: Request, response: Response, session: PollSession,
-    payload: Annotated[object, Depends(publication_json)],
+    payload: PollJson,
 ) -> PublishResponse | JSONResponse:
     key = request.headers.get("x-publish-key", "")
     proof = request.headers.get("x-creator-proof")
@@ -74,12 +91,43 @@ def publish_poll(
 
 
 @router.get("/{poll_id}")
-def open_poll(poll_id: str, session: PollSession) -> PollSnapshot:
-    try:
-        share_id = UUID(poll_id)
-    except ValueError as exc:
-        raise HTTPException(404, "poll_unavailable") from exc
-    result = polls.snapshot(session, share_id)
+def open_poll(poll_id: ShareId, session: PollSession, response: Response) -> PollSnapshot:
+    result = polls.snapshot(session, poll_id)
     if result is None:
         raise HTTPException(404, "poll_unavailable")
+    response.headers["Content-Location"] = f"/api/polls/{poll_id}"
     return result
+
+
+@router.get("/{poll_id}/me")
+def my_poll(poll_id: ShareId, request: Request, session: PollSession) -> PersonalPoll:
+    if not same_origin(request):
+        raise HTTPException(403, "cross_origin")
+    marker = request.headers.get("x-vote-marker", "")
+    proof = request.headers.get("x-creator-proof", "")
+    try:
+        return polls.personal_poll(
+            session, poll_id,
+            marker if PRIVATE_KEY.fullmatch(marker) else None,
+            proof if PRIVATE_KEY.fullmatch(proof) else None,
+        )
+    except polls.PollUnavailable as exc:
+        raise HTTPException(404, "poll_unavailable") from exc
+
+
+@router.post("/{poll_id}/votes")
+def vote(
+    poll_id: ShareId, request: Request, session: PollSession, payload: PollJson,
+) -> VoteResponse:
+    marker = request.headers.get("x-vote-marker", "")
+    if PRIVATE_KEY.fullmatch(marker) is None:
+        raise HTTPException(422, "invalid_marker")
+    try:
+        vote_request = VoteRequest.model_validate(payload)
+        return polls.vote(session, poll_id, vote_request.option_id, marker)
+    except ValidationError as exc:
+        raise HTTPException(422, "invalid_submission") from exc
+    except polls.PollUnavailable as exc:
+        raise HTTPException(404, "poll_unavailable") from exc
+    except polls.InvalidOption as exc:
+        raise HTTPException(409, "invalid_option") from exc

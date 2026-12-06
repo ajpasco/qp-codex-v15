@@ -1,5 +1,6 @@
 import hashlib
 import json
+from hmac import compare_digest
 from uuid import UUID
 
 from sqlalchemy import and_, func, select
@@ -7,7 +8,13 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.models import Option, Poll, PublishReceipt, Vote
-from app.schemas import OptionSnapshot, PollSnapshot, PublishRequest
+from app.schemas import (
+    OptionSnapshot,
+    PersonalPoll,
+    PollSnapshot,
+    PublishRequest,
+    VoteResponse,
+)
 
 
 class PublishConflict(Exception):
@@ -15,6 +22,14 @@ class PublishConflict(Exception):
 
 
 class PublishGone(Exception):
+    pass
+
+
+class PollUnavailable(Exception):
+    pass
+
+
+class InvalidOption(Exception):
     pass
 
 
@@ -89,3 +104,43 @@ def snapshot(session: Session, poll_id: UUID) -> PollSnapshot | None:
         options=[OptionSnapshot(id=option_id, label=label, count=count)
                  for _, _, option_id, label, count in rows],
     )
+
+
+def personal_poll(
+    session: Session, poll_id: UUID, marker: str | None, creator_proof: str | None,
+) -> PersonalPoll:
+    marker_digest = digest(marker) if marker is not None else None
+    statement = (
+        select(Poll.creator_proof_digest, Vote.option_id)
+        .outerjoin(Vote, and_(Vote.poll_id == Poll.id, Vote.marker_digest == marker_digest))
+        .where(Poll.id == poll_id)
+    )
+    result = session.execute(statement).one_or_none()
+    if result is None:
+        raise PollUnavailable
+    proof_digest, option_id = result
+    return PersonalPoll(
+        option_id=option_id,
+        can_manage=creator_proof is not None and proof_digest is not None
+        and compare_digest(digest(creator_proof), proof_digest),
+    )
+
+
+def vote(session: Session, poll_id: UUID, option_id: UUID, marker: str) -> VoteResponse:
+    marker_digest = digest(marker)
+    with session.begin():
+        poll = session.scalar(select(Poll).where(Poll.id == poll_id).with_for_update())
+        if poll is None:
+            raise PollUnavailable
+        recorded = session.get(Vote, (poll_id, marker_digest))
+        if recorded is not None:
+            option_id = recorded.option_id
+        else:
+            valid_option = session.scalar(
+                select(Option.id).where(Option.poll_id == poll_id, Option.id == option_id)
+            )
+            if valid_option is None:
+                raise InvalidOption
+            session.add(Vote(poll_id=poll_id, marker_digest=marker_digest, option_id=option_id))
+            poll.revision += 1
+    return VoteResponse(option_id=option_id)

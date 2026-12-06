@@ -15,4 +15,19 @@ curl --fail --silent --show-error --max-time 10 \
     --header "X-Publish-Key: $publish_key" \
     --data "{\"share_id\":\"$share_id\",\"question\":\"When should we hold the neighborhood book swap?\",\"options\":[\"Saturday morning\",\"Sunday afternoon\"]}" \
     "$origin/api/polls" >/dev/null
+
+poll_api="$origin/api/polls/$share_id"
+sample_votes=$(curl --fail --silent --show-error --max-time 10 "$poll_api" | node -e '
+    const { options } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    for (const option of [options[0], options[0], options[1]]) console.log(option.id);
+')
+while IFS= read -r option_id; do
+    marker=$(openssl rand -hex 32)
+    curl --fail --silent --show-error --max-time 10 \
+        --header 'Content-Type: application/json' \
+        --header "X-Vote-Marker: $marker" \
+        --data "{\"option_id\":\"$option_id\"}" \
+        "$poll_api/votes" >/dev/null
+done <<< "$sample_votes"
+
 printf 'Sample poll: %s/p/%s\n' "$origin" "$share_id"
