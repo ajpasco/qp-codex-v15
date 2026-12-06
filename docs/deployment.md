@@ -43,7 +43,7 @@ Once the poll journeys are present, exercise them on the actual HTTPS URL in cur
 
 ## Restore and roll back
 
-For an application rollback, drain traffic from the failed revision and redeploy both preceding compatible packages together against the current database. Verify that the public version endpoints agree on the rollback SHA and repeat the live check and smoke journeys.
+For an application rollback, verify the preceding packages' readiness against a disposable copy of the current schema. The API checks its packaged migration head. If the packages are compatible, drain traffic from the failed revision and redeploy both preceding packages together against the current database. Verify that the public version endpoints agree on the rollback SHA and repeat the live check and smoke journeys.
 
 For database recovery, stop new writes and drain transactions. Preserve the stopped source and its final committed state. Create a separate empty PostgreSQL database with the required owner and extensions, and restore as an authorized role. Use a private PostgreSQL service file or the host's secret settings for `quick_poll_recovery`.
 

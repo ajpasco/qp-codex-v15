@@ -13,6 +13,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import uuid4
 
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+PLACEHOLDER_HOSTS = {"example.com", "example.net", "example.org", "your-domain", "your-host"}
 PLACEHOLDERS = {"change-me", "changeme", "placeholder", "replace-me", "your-password"}
 
 
@@ -32,6 +33,11 @@ def setting(name):
     return value
 
 
+def placeholder_host(value):
+    name = value.rstrip(".")
+    return name in PLACEHOLDER_HOSTS or name.endswith((".example", ".invalid"))
+
+
 def database_parameters():
     url = setting("DATABASE_URL")
     try:
@@ -39,6 +45,7 @@ def database_parameters():
         if (
             parts.scheme not in {"postgres", "postgresql"}
             or not parts.hostname
+            or placeholder_host(parts.hostname)
             or not parts.username
             or not parts.path[1:]
             or parts.fragment
@@ -131,6 +138,7 @@ def public_origin():
         if (
             (origin.scheme != "https" and not local_http)
             or not origin.hostname
+            or placeholder_host(origin.hostname)
             or origin.username is not None
             or origin.port == 0
             or value != f"{origin.scheme}://{origin.netloc}"
