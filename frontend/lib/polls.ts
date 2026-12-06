@@ -18,9 +18,11 @@ type PublishResult =
   | { kind: "unavailable" }
   | { kind: "failed" };
 export type LoadResult =
-  | { kind: "loaded"; snapshot: PollSnapshot }
+  | { kind: "loaded"; pollId: string; snapshot: PollSnapshot }
   | { kind: "unavailable" }
   | { kind: "failed" };
+
+type PersonalChoice = { option_id: string | null };
 
 export function privateToken(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -78,12 +80,57 @@ export async function loadPoll(id: string, signal: AbortSignal): Promise<LoadRes
   try {
     return await pollRequest<LoadResult>(
       "/api/polls/" + encodeURIComponent(id), { signal }, async (response) => {
-        if (response.ok) return { kind: "loaded", snapshot: await response.json() };
+        if (response.ok) {
+          // Key browser storage by the API's canonical ID, including on alternate URL spellings.
+          const pollId = response.headers.get("Content-Location")?.split("/").pop() || id;
+          return { kind: "loaded", pollId, snapshot: await response.json() };
+        }
         return { kind: response.status === 404 ? "unavailable" : "failed" };
       },
     );
   } catch {
     return { kind: "failed" };
+  }
+}
+
+export async function loadPersonalChoice(
+  id: string, marker: string, signal: AbortSignal,
+): Promise<PersonalChoice | null> {
+  try {
+    return await pollRequest(
+      "/api/polls/" + encodeURIComponent(id) + "/me",
+      { headers: { "X-Vote-Marker": marker }, signal },
+      async (response) => {
+        if (!response.ok) return null;
+        const { option_id } = await response.json();
+        return typeof option_id === "string" || option_id === null ? { option_id } : null;
+      },
+    );
+  } catch {
+    return null;
+  }
+}
+
+export async function submitVote(
+  id: string, marker: string, optionId: string, signal: AbortSignal,
+): Promise<string | null> {
+  try {
+    return await pollRequest(
+      "/api/polls/" + encodeURIComponent(id) + "/votes",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Vote-Marker": marker },
+        body: JSON.stringify({ option_id: optionId }),
+        signal,
+      },
+      async (response) => {
+        if (!response.ok) return null;
+        const { option_id } = await response.json();
+        return typeof option_id === "string" ? option_id : null;
+      },
+    );
+  } catch {
+    return null;
   }
 }
 

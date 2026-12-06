@@ -83,3 +83,18 @@ class PollSnapshot(BaseModel):
     question: str
     revision: int
     options: list[OptionSnapshot]
+
+
+class VoteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    option_id: UUID
+
+
+class VoteResponse(BaseModel):
+    option_id: UUID
+
+
+class PersonalPoll(BaseModel):
+    option_id: UUID | None
+    can_manage: bool

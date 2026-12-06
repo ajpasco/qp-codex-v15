@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { formatCount, formatTotal, loadPoll, type LoadResult, type PollSnapshot } from "../../../lib/polls";
 import { Notice, PollShell } from "../../_components/poll-shell";
+import { VotingBallot } from "./voting-ballot";
 
 function Tally({ options }: Pick<PollSnapshot, "options">) {
   const total = options.reduce((sum, option) => sum + option.count, 0);
@@ -34,14 +35,25 @@ export function PublicPoll({ pollId }: { pollId: string }) {
   useEffect(() => {
     const request = new AbortController();
     void loadPoll(pollId, request.signal).then((response) => {
-      if (!request.signal.aborted) setResult(response);
+      if (request.signal.aborted) return;
+      setResult((previous) => {
+        if (previous?.kind === "loaded") {
+          if (response.kind === "failed") return previous;
+          if (response.kind === "loaded" && response.snapshot.revision < previous.snapshot.revision) {
+            return previous;
+          }
+        }
+        return response;
+      });
     });
     return () => request.abort();
   }, [pollId, attempt]);
 
+  const refresh = useCallback(() => setAttempt((previous) => previous + 1), []);
+
   function retry() {
     setResult(null);
-    setAttempt((previous) => previous + 1);
+    refresh();
   }
 
   if (result?.kind === "loaded") {
@@ -51,10 +63,7 @@ export function PublicPoll({ pollId }: { pollId: string }) {
         <div className="panel-body split">
           <div>
             <h1 className="question">{question}</h1>
-            <h2 className="options-heading">Options</h2>
-            <ul className="choices" role="list">
-              {options.map(({ id, label }) => <li key={id} className="choice">{label}</li>)}
-            </ul>
+            <VotingBallot pollId={result.pollId} options={options} onConfirmed={refresh} />
           </div>
           <Tally options={options} />
         </div>

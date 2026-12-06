@@ -1,3 +1,5 @@
+import { privateToken } from "./polls";
+
 const DATABASE = "quick-poll";
 const STORE = "proofs";
 const STORAGE_DEADLINE_MS = 1500;
@@ -76,4 +78,31 @@ export function canSaveProof(): Promise<boolean> {
 
 export function saveCreatorProof(shareId: string, proof: string): Promise<boolean> {
   return verifiedWrite("creator:" + shareId, proof);
+}
+
+
+export async function loadVotingMarker(pollId: string): Promise<string | null> {
+  const key = "vote:" + pollId;
+  try {
+    const database = await openProofs();
+    try {
+      const candidate = privateToken();
+      const existing = await transact(database, "readwrite", (store) => {
+        const lookup = store.get(key);
+        lookup.onsuccess = () => {
+          // Queue the write in this transaction, before another tab can read the store.
+          if (lookup.result === undefined) store.add(candidate, key);
+        };
+        return lookup;
+      });
+      const saved = await transact(database, "readonly", (store) => store.get(key));
+      const expected = existing === undefined ? candidate : existing;
+      return typeof saved === "string" && saved === expected && /^[0-9a-f]{64}$/.test(saved)
+        ? saved : null;
+    } finally {
+      database.close();
+    }
+  } catch {
+    return null;
+  }
 }
