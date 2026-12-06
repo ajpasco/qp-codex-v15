@@ -72,7 +72,7 @@ Run the same checks that gate a pull request.
 bash checks/lint && bash checks/types && bash checks/test
 ```
 
-The test check starts its own database and services on disposable loopback ports. It applies Alembic migrations, checks for drift, runs pytest, builds Next.js for production and exercises the public origin through Playwright at 390 and 1280 pixels. It tears down the database and services on exit. GitHub also requires Gitleaks and the story test lock.
+The test check starts its own database and services on disposable loopback ports. It applies Alembic migrations, checks for drift, runs pytest, builds the production packages and exercises the public origin through Playwright at 390 and 1280 pixels. It tears down the database and services on exit. GitHub also requires Gitleaks and the story test lock.
 
 `E2E_BROWSER` selects `chromium` (the default), `firefox`, or `webkit`. For example, run `E2E_BROWSER=webkit bash checks/test`. The test check installs the selected browser and installs its system dependencies in GitHub Actions. On a local Linux machine, browser system dependencies can be installed from `frontend/` with `npx playwright install-deps webkit` for WebKit, or with your chosen browser name.
 
@@ -83,7 +83,7 @@ The test check starts its own database and services on disposable loopback ports
 | `APP_ENV` | FastAPI and local tooling. Defaults to `production`. Use `development` or `test` for local work. |
 | `DATABASE_URL` | FastAPI, Alembic and the backup command. PostgreSQL connection URI. |
 | `PUBLIC_ORIGIN` | FastAPI and release verification commands. Canonical HTTPS origin for production. |
-| `RELEASE_SHA` | Frontend build and FastAPI package startup. Full Git SHA provided by packaging. |
+| `RELEASE_SHA` | Full Git SHA for local development and for building both production packages. Production services read the revision from their packages. |
 | `API_ORIGIN` | Next.js local entry point only. Loopback URL of FastAPI. |
 | `BACKUP_DIR` | Backup command. Protected, writable off-host backup mount. |
 | `E2E_BROWSER` | Playwright browser selection for local and CI checks. |

@@ -1,13 +1,17 @@
 import re
+from pathlib import Path
 from typing import Literal
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from pydantic import SecretStr, ValidationError, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings
 
+from app.revision import REVISION_FILENAME, is_release_sha
+
 PLACEHOLDERS = {"change-me", "changeme", "placeholder", "replace-me", "your-password"}
 PLACEHOLDER_HOSTS = {"example.com", "example.net", "example.org", "your-domain", "your-host"}
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+PACKAGED_REVISION = Path(__file__).with_name(REVISION_FILENAME)
 
 
 def is_placeholder(value: str) -> bool:
@@ -49,7 +53,7 @@ class DatabaseSettings(BaseSettings):
 class Settings(DatabaseSettings):
     app_env: Literal["development", "test", "production"] = "production"
     public_origin: str
-    release_sha: str
+    release_sha: str = ""
 
     @field_validator("public_origin")
     @classmethod
@@ -77,8 +81,15 @@ class Settings(DatabaseSettings):
 
     @field_validator("release_sha")
     @classmethod
-    def validate_sha(cls, value: str) -> str:
-        if not re.fullmatch(r"[a-f0-9]{40}", value) or value == "0" * 40:
+    def validate_sha(cls, value: str, info: ValidationInfo) -> str:
+        try:
+            value = PACKAGED_REVISION.read_text(encoding="ascii").removesuffix("\n")
+        except FileNotFoundError:
+            if info.data.get("app_env") not in {"development", "test"}:
+                raise ValueError("use a stamped backend package") from None
+        except (OSError, UnicodeError):
+            raise ValueError("use a readable backend revision stamp") from None
+        if not is_release_sha(value):
             raise ValueError("use a full Git SHA")
         return value
 

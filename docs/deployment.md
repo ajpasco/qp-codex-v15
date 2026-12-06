@@ -19,17 +19,23 @@ The founder selects and operates the host. This repository supplies the build an
 
 ## Build and deploy the approved revision
 
-Use the exact tagged commit from the protected `release` branch for both builds. Build on the target platform with the [pinned tools](../README.md#fresh-clone).
+Use a clean checkout of the exact tagged commit from the protected `release` branch for both builds. Build on the target platform with the [pinned tools](../README.md#fresh-clone).
 
 ```sh
 export RELEASE_SHA="$(git rev-parse HEAD)"
+backend_artifact="$(pwd)/../quick-poll-api-$RELEASE_SHA"
 unset API_ORIGIN
 (cd frontend && npm ci && npm run build)
-(cd backend && uv sync --locked --no-dev)
+uv run --no-project --python "$(cat backend/.python-version)" \
+  python backend/build_release.py "$backend_artifact"
+(cd "$backend_artifact" && uv sync --locked --no-dev)
+unset RELEASE_SHA
 ```
 
-1. Check the release record and recent dump. Apply reviewed revisions once before switching traffic. From `backend/`, run `uv run --locked --no-dev alembic upgrade head` with the migration connection, then check `uv run --locked --no-dev alembic current` against the packaged head. Keep migrations compatible with the preceding builds during rollout so application rollback can preserve committed writes.
-2. Start the frontend from `frontend/` with `npm run start -- --hostname 0.0.0.0`. From `backend/`, run `uv run --locked --no-dev python -m app --host 0.0.0.0 --port 8000`. Keep both listeners private to the ingress. Inject the backend package's `RELEASE_SHA` and production settings before startup. The frontend reports the SHA embedded during build.
+Keep the staged backend directory and the matching frontend build for deployment and rollback. The staging command creates a new directory containing the FastAPI code, migrations, dependency lockfile and revision stamp. Install dependencies on the target platform before running the staged package.
+
+1. Check the release record and recent dump. Apply reviewed revisions once before switching traffic. From the staged backend directory, run `uv run --locked --no-dev alembic upgrade head` with the migration connection, then check `uv run --locked --no-dev alembic current` against the packaged head. Keep migrations compatible with the preceding builds during rollout so application rollback can preserve committed writes.
+2. Start the frontend from `frontend/` with `npm run start -- --hostname 0.0.0.0`. Inject `APP_ENV=production`, `PUBLIC_ORIGIN` and `DATABASE_URL` for the API. From the staged backend directory, run `uv run --locked --no-dev python -m app --host 0.0.0.0 --port 8000`. Keep both listeners private to the ingress. Both services report the SHA embedded during their builds.
 3. Switch traffic when both services are ready. On the public origin run `bash ops/deployed-commit` and compare its full SHA to the approved commit. Then run `bash ops/live-check` to check the home route and the database through that origin.
 4. Monitor the home and database probes, 5xx response rate, tally request latency and scheduled backup results. Investigate persistent readiness failures before sending traffic to a new instance.
 

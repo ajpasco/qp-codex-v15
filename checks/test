@@ -67,10 +67,13 @@ RELEASE_SHA=$(git rev-parse HEAD)
     PATH="$scratch/bin:$PWD/.venv/bin:$PATH" pytest -q
 )
 
+api_python="$PWD/backend/.venv/bin/python"
+"$api_python" backend/build_release.py "$scratch/backend"
 (
-    cd backend
+    cd "$scratch/backend"
+    unset RELEASE_SHA
     export APP_ENV=production PUBLIC_ORIGIN=https://poll.test
-    exec .venv/bin/python -m app --port 0
+    exec "$api_python" -m app --port 0
 ) >"$scratch/api.log" 2>&1 &
 api_pid=$!
 
