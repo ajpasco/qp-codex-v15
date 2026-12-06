@@ -1,4 +1,5 @@
 const DEADLINE_MS = 10_000;
+export const POLL_REFRESH_MS = 2_000;
 
 export type Ballot = { question: string; options: string[] };
 export type BallotErrors = Record<string, string>;

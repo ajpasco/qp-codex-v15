@@ -1,11 +1,9 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { loadVotingMarker } from "../../../lib/poll-storage";
-import { loadPersonalChoice, type PollSnapshot, submitVote } from "../../../lib/polls";
+import { loadPersonalChoice, POLL_REFRESH_MS, type PollSnapshot, submitVote } from "../../../lib/polls";
 import { Icon, Notice } from "../../_components/poll-shell";
 import styles from "./voting-ballot.module.css";
-
-const LOOKUP_TICK_MS = 2_000;
 
 type VotingAccess =
   | { kind: "checking" }
@@ -53,7 +51,7 @@ export function VotingBallot({
         }
       }
 
-      tick = window.setInterval(() => { void check(marker); }, LOOKUP_TICK_MS);
+      tick = window.setInterval(() => { void check(marker); }, POLL_REFRESH_MS);
       void check(marker);
     }
 

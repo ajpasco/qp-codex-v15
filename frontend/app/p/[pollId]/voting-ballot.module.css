@@ -28,6 +28,8 @@
 }
 
 .radio {
+  display: grid;
+  place-items: center;
   flex: 0 0 20px;
   height: 20px;
   border: 1px solid var(--control);
@@ -37,7 +39,13 @@
 
 .option input:checked + .radio {
   border-color: var(--blue);
-  background: radial-gradient(circle, var(--blue) 0 4px, var(--white) 5px);
+  color: var(--blue);
+}
+
+.option input:checked + .radio::after {
+  content: "";
+  border: 4px solid;
+  border-radius: 50%;
 }
 
 .option:has(input:focus-visible) {

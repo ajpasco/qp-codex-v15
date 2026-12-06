@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { formatCount, formatTotal, loadPoll, type LoadResult, type PollSnapshot } from "../../../lib/polls";
+import {
+  formatCount, formatTotal, loadPoll, type LoadResult, POLL_REFRESH_MS, type PollSnapshot,
+} from "../../../lib/polls";
 import { Notice, PollShell } from "../../_components/poll-shell";
 import { VotingBallot } from "./voting-ballot";
 
@@ -29,31 +31,41 @@ function Tally({ options }: Pick<PollSnapshot, "options">) {
 }
 
 export function PublicPoll({ pollId }: { pollId: string }) {
-  const [attempt, setAttempt] = useState(0);
+  const [load, setLoad] = useState({ afterVote: false });
   const [result, setResult] = useState<LoadResult | null>(null);
 
   useEffect(() => {
     const request = new AbortController();
-    void loadPoll(pollId, request.signal).then((response) => {
+    let retryTimer: number | undefined;
+
+    async function readSnapshot() {
+      const response = await loadPoll(pollId, request.signal);
       if (request.signal.aborted) return;
+      if (response.kind === "failed" && load.afterVote) {
+        retryTimer = window.setTimeout(() => { void readSnapshot(); }, POLL_REFRESH_MS);
+        return;
+      }
       setResult((previous) => {
-        if (previous?.kind === "loaded") {
-          if (response.kind === "failed") return previous;
-          if (response.kind === "loaded" && response.snapshot.revision < previous.snapshot.revision) {
-            return previous;
-          }
+        if (previous?.kind === "loaded" && response.kind === "loaded" &&
+            response.snapshot.revision < previous.snapshot.revision) {
+          return previous;
         }
         return response;
       });
-    });
-    return () => request.abort();
-  }, [pollId, attempt]);
+    }
 
-  const refresh = useCallback(() => setAttempt((previous) => previous + 1), []);
+    void readSnapshot();
+    return () => {
+      request.abort();
+      window.clearTimeout(retryTimer);
+    };
+  }, [pollId, load]);
+
+  const refreshAfterVote = useCallback(() => setLoad({ afterVote: true }), []);
 
   function retry() {
     setResult(null);
-    refresh();
+    setLoad({ afterVote: false });
   }
 
   if (result?.kind === "loaded") {
@@ -63,7 +75,7 @@ export function PublicPoll({ pollId }: { pollId: string }) {
         <div className="panel-body split">
           <div>
             <h1 className="question">{question}</h1>
-            <VotingBallot pollId={result.pollId} options={options} onConfirmed={refresh} />
+            <VotingBallot pollId={result.pollId} options={options} onConfirmed={refreshAfterVote} />
           </div>
           <Tally options={options} />
         </div>
