@@ -356,6 +356,36 @@ test("entry service errors keep visible ticks and tab-return recovery active", a
   await expectCounts(tally(page), [0, 0]);
 });
 
+test("Retry preserves a snapshot that recovered the poll before the retry rendered", async ({ page, request }) => {
+  const { path, api, snapshot } = await publish(request);
+  await freezeClock(page);
+  const held = await holdSnapshots(page, api);
+  await page.route("**" + api, (route) => route.fulfill({ status: 503 }), { times: 1 });
+  await page.goto(path);
+  const retry = page.getByRole("button", { name: "Retry" });
+  await expect(retry).toBeVisible();
+  await page.clock.runFor(2_000);
+  const recovery = await held.read(0);
+
+  await retry.evaluate((button: HTMLButtonElement) => {
+    // Activate Retry just after the recovery queues its render and starts the freshness timer.
+    const schedule = window.setTimeout;
+    window.setTimeout = new Proxy(schedule, {
+      apply(target, receiver, args) {
+        if (args[1] === 10_000) {
+          window.setTimeout = schedule;
+          queueMicrotask(() => button.click());
+        }
+        return Reflect.apply(target, receiver, args);
+      },
+    });
+  });
+  await send(recovery, snapshot);
+  await send(await held.read(1), snapshot);
+  await expectCounts(tally(page), [0, 0]);
+  await expect(retry).toHaveCount(0);
+});
+
 test("Retry invalidates a read that was still eligible after the entry deadline", async ({ page, request }) => {
   const { path, api, snapshot } = await publish(request);
   await freezeClock(page);
