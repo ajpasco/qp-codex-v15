@@ -20,3 +20,5 @@ Match the approved loading, error and unavailable designs for a public poll. Res
 ## Notes
 
 The STR-1 QA screenshots show the current states at 390 and 1280 pixels.
+
+STR-3 QA reproduced the missing status icons and loading spinner, plus the different failed-load heading and Retry label, at both widths. Check a terminal 404 after a live refresh as well as a directly opened unavailable link.
