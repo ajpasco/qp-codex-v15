@@ -65,10 +65,11 @@ def database_parameters():
             or "\0" in password
         ):
             raise ValueError
-        for key, value in parse_qsl(parts.query, keep_blank_values=True, strict_parsing=True):
-            if key in {*parameters, "service", "hostaddr", "password"}:
-                raise ValueError
-            parameters[key] = value
+        if parts.query:
+            for key, value in parse_qsl(parts.query, keep_blank_values=True, strict_parsing=True):
+                if key in {*parameters, "service", "hostaddr", "password"}:
+                    raise ValueError
+                parameters[key] = value
         for key, value in parameters.items():
             if (
                 not re.fullmatch(r"[a-z][a-z_0-9]*", key)
