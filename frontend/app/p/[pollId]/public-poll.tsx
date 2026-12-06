@@ -121,8 +121,11 @@ export function PublicPoll({ pollId }: { pollId: string }) {
   }, []);
 
   function retry() {
-    activeRead.current?.abort();
-    setResult(null);
+    const controller = activeRead.current;
+    if (!controller || controller.signal.aborted) return;
+    controller.abort();
+    // A refresh may have queued a successful result while the Retry button was still visible.
+    setResult((current) => current?.kind === "failed" ? null : current);
     setAttempt((previous) => previous + 1);
   }
 
