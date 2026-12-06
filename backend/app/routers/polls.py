@@ -59,6 +59,20 @@ ShareId = Annotated[UUID, Depends(share_uuid)]
 PollJson = Annotated[object, Depends(poll_json)]
 
 
+def ballot_errors(exc: ValidationError) -> JSONResponse:
+    errors = {}
+    for issue in exc.errors(include_input=False, include_context=False, include_url=False):
+        path = issue["loc"]
+        field = "ballot"
+        if path and path[0] in {"question", "options", "share_id"}:
+            field = ".".join(map(str, path))
+        code = issue["type"]
+        if field == "options" and code in {"too_short", "too_long"}:
+            code = "option_count"
+        errors[field] = code
+    return JSONResponse({"errors": errors}, status_code=422)
+
+
 @router.post("", status_code=201, response_model=PublishResponse)
 def publish_poll(
     request: Request, response: Response, session: PollSession,
@@ -71,17 +85,7 @@ def publish_poll(
     try:
         share_id, created = polls.publish(session, payload, key, proof)
     except ValidationError as exc:
-        errors = {}
-        for issue in exc.errors(include_input=False, include_context=False, include_url=False):
-            path = issue["loc"]
-            field = "ballot"
-            if path and path[0] in {"question", "options", "share_id"}:
-                field = ".".join(map(str, path))
-            code = issue["type"]
-            if field == "options" and code in {"too_short", "too_long"}:
-                code = "option_count"
-            errors[field] = code
-        return JSONResponse({"errors": errors}, status_code=422)
+        return ballot_errors(exc)
     except polls.PublishConflict as exc:
         raise HTTPException(409, "publish_conflict") from exc
     except polls.PublishGone as exc:
@@ -115,10 +119,29 @@ def my_poll(poll_id: ShareId, request: Request, session: PollSession) -> Persona
         raise HTTPException(404, "poll_unavailable") from exc
 
 
-@router.post("/{poll_id}/votes")
+@router.put("/{poll_id}", response_model=PollSnapshot)
+def edit_poll(
+    poll_id: ShareId, request: Request, session: PollSession, payload: PollJson,
+) -> PollSnapshot | JSONResponse:
+    proof = request.headers.get("x-creator-proof", "")
+    if PRIVATE_KEY.fullmatch(proof) is None:
+        raise HTTPException(403, "creator_proof_required")
+    try:
+        return polls.edit(session, poll_id, payload, proof)
+    except ValidationError as exc:
+        return ballot_errors(exc)
+    except polls.PollUnavailable as exc:
+        raise HTTPException(404, "poll_unavailable") from exc
+    except polls.CreatorProofRequired as exc:
+        raise HTTPException(403, "creator_proof_required") from exc
+    except polls.EditingClosed as exc:
+        raise HTTPException(409, "editing_closed") from exc
+
+
+@router.post("/{poll_id}/votes", response_model=VoteResponse)
 def vote(
     poll_id: ShareId, request: Request, session: PollSession, payload: PollJson,
-) -> VoteResponse:
+) -> VoteResponse | JSONResponse:
     marker = request.headers.get("x-vote-marker", "")
     if PRIVATE_KEY.fullmatch(marker) is None:
         raise HTTPException(422, "invalid_marker")
@@ -130,4 +153,4 @@ def vote(
     except polls.PollUnavailable as exc:
         raise HTTPException(404, "poll_unavailable") from exc
     except polls.InvalidOption as exc:
-        raise HTTPException(409, "invalid_option") from exc
+        return JSONResponse({"detail": "invalid_option", "snapshot": exc.ballot.model_dump(mode="json")}, status_code=409)

@@ -11,6 +11,7 @@ from app.models import Option, Poll, PublishReceipt, Vote
 from app.schemas import (
     OptionSnapshot,
     PersonalPoll,
+    PollBallot,
     PollSnapshot,
     PublishRequest,
     VoteResponse,
@@ -30,11 +31,24 @@ class PollUnavailable(Exception):
 
 
 class InvalidOption(Exception):
+    def __init__(self, ballot: PollSnapshot):
+        self.ballot = ballot
+
+
+class CreatorProofRequired(Exception):
+    pass
+
+
+class EditingClosed(Exception):
     pass
 
 
 def digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def has_creator_proof(proof: str | None, stored_digest: str | None) -> bool:
+    return proof is not None and stored_digest is not None and compare_digest(digest(proof), stored_digest)
 
 
 def ballot_digest(payload: object, proof_digest: str | None) -> str:
@@ -121,17 +135,57 @@ def personal_poll(
     proof_digest, option_id = result
     return PersonalPoll(
         option_id=option_id,
-        can_manage=creator_proof is not None and proof_digest is not None
-        and compare_digest(digest(creator_proof), proof_digest),
+        can_manage=has_creator_proof(creator_proof, proof_digest),
     )
+
+
+def lock_poll(session: Session, poll_id: UUID) -> Poll:
+    poll = session.scalar(select(Poll).where(Poll.id == poll_id).with_for_update())
+    if poll is None:
+        raise PollUnavailable
+    return poll
+
+
+def current_ballot(session: Session, poll_id: UUID) -> PollSnapshot:
+    result = snapshot(session, poll_id)
+    if result is None:
+        raise PollUnavailable
+    return result
+
+
+def edit(session: Session, poll_id: UUID, payload: object, proof: str) -> PollSnapshot:
+    with session.begin():
+        poll = lock_poll(session, poll_id)
+        if not has_creator_proof(proof, poll.creator_proof_digest):
+            raise CreatorProofRequired
+        if session.scalar(select(Vote.option_id).where(Vote.poll_id == poll_id).limit(1)) is not None:
+            raise EditingClosed
+
+        ballot = PollBallot.model_validate(payload)
+        existing = session.scalars(
+            select(Option).where(Option.poll_id == poll_id).order_by(Option.position)
+        ).all()
+        if ballot.question != poll.question or ballot.options != [option.label for option in existing]:
+            by_label = {option.label: option for option in existing}
+            for position, label in enumerate(ballot.options):
+                retained = by_label.pop(label, None)
+                if retained is None:
+                    session.add(Option(poll_id=poll_id, position=position, label=label))
+                else:
+                    retained.position = position
+            for retired in by_label.values():
+                session.delete(retired)
+            poll.question = ballot.question
+            poll.revision += 1
+            session.flush()
+        result = current_ballot(session, poll_id)
+    return result
 
 
 def vote(session: Session, poll_id: UUID, option_id: UUID, marker: str) -> VoteResponse:
     marker_digest = digest(marker)
     with session.begin():
-        poll = session.scalar(select(Poll).where(Poll.id == poll_id).with_for_update())
-        if poll is None:
-            raise PollUnavailable
+        poll = lock_poll(session, poll_id)
         recorded = session.get(Vote, (poll_id, marker_digest))
         if recorded is not None:
             option_id = recorded.option_id
@@ -140,7 +194,7 @@ def vote(session: Session, poll_id: UUID, option_id: UUID, marker: str) -> VoteR
                 select(Option.id).where(Option.poll_id == poll_id, Option.id == option_id)
             )
             if valid_option is None:
-                raise InvalidOption
+                raise InvalidOption(current_ballot(session, poll_id))
             session.add(Vote(poll_id=poll_id, marker_digest=marker_digest, option_id=option_id))
             poll.revision += 1
     return VoteResponse(option_id=option_id)

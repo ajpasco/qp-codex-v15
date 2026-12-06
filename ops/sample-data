@@ -8,6 +8,52 @@ if [[ ! $origin =~ ^http://(127\.0\.0\.1|localhost):[0-9]+$ ]]; then
     exit 1
 fi
 
+if [[ ${1:-} == --edit && $# == 1 ]]; then
+    # Publish through the browser so each creator proof stays in that browser's storage.
+    cd "$(dirname "$0")/../frontend"
+    exec node --input-type=module - "$origin" <<'JS'
+import { chromium } from "@playwright/test";
+
+const origin = process.argv[2];
+const browser = await chromium.launch({ headless: false });
+try {
+    const creator = await browser.newContext({ baseURL: origin });
+    async function publish(question, options) {
+        const page = await creator.newPage();
+        await page.goto("/");
+        await page.getByRole("textbox", { name: "Question", exact: true }).fill(question);
+        for (const [index, option] of options.entries()) {
+            if (index >= 2) await page.getByRole("button", { name: "Add option" }).click();
+            await page.getByRole("textbox", { name: `Option ${index + 1}`, exact: true }).fill(option);
+        }
+        await page.getByRole("button", { name: "Publish poll" }).click();
+        await page.getByRole("link", { name: "Open poll" }).click();
+        return page;
+    }
+
+    const closed = await publish("When should we hold the garden cleanup?", ["Friday", "Saturday"]);
+    await closed.getByRole("radio", { name: "Saturday" }).check();
+    await closed.getByRole("button", { name: "Submit vote" }).click();
+    await closed.getByText("Editing is closed because voting has started.").waitFor();
+    const editable = await publish(
+        "When should we hold the neighborhood book swap?",
+        ["Saturday morning", "Saturday afternoon", "Sunday morning", "Sunday afternoon"],
+    );
+    await editable.getByRole("button", { name: "Edit poll" }).waitFor();
+    console.log(`Editable poll: ${editable.url()}\nVoting started: ${closed.url()}`);
+    console.log("Use the two Chromium tabs to walk through the creator views. Quit Chromium to end the demo.");
+    await new Promise((resolve) => browser.once("disconnected", resolve));
+} finally {
+    await browser.close();
+}
+JS
+fi
+
+if (( $# > 0 )); then
+    printf 'Usage: bash ops/sample-data [--edit]\n' >&2
+    exit 2
+fi
+
 share_id=$(node -p 'require("node:crypto").randomUUID()')
 publish_key=$(openssl rand -hex 32)
 curl --fail --silent --show-error --max-time 10 \

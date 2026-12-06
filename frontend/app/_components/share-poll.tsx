@@ -25,6 +25,7 @@ export function SharePoll({ path, hasProof }: { path: string; hasProof: boolean 
       <div className="panel-icon"><Icon name="link" /></div>
       <h1 className="heading" tabIndex={-1} ref={heading}>Your poll is ready</h1>
       <p className="description">Anyone with the link can view the tally and vote.</p>
+      {hasProof && <p className="description">Use the browser that created this poll to edit or delete it.</p>}
       {!hasProof && <Notice tone="warn">This poll was published without edit or delete access.</Notice>}
       <div className="field share-field">
         <label htmlFor="poll-link">Poll link</label>
