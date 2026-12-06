@@ -91,10 +91,13 @@ test("independent profiles see confirmed votes within five seconds in every publ
     browser.newContext({ baseURL, viewport: page.viewportSize() }),
   ));
   try {
-    const [other, watcher, blocked] = await Promise.all(profiles.map((profile) => profile.newPage()));
-    await blocked.addInitScript(() => {
-      indexedDB.open = () => { throw new DOMException("Storage blocked", "SecurityError"); };
+    const blockedProfile = profiles[2];
+    await blockedProfile.addInitScript(() => {
+      Object.defineProperty(window, "indexedDB", {
+        get() { throw new DOMException("Storage blocked", "SecurityError"); },
+      });
     });
+    const [other, watcher, blocked] = await Promise.all(profiles.map((profile) => profile.newPage()));
     const views = [page, other, watcher, blocked];
     const navigations: Page[] = [];
     await Promise.all(views.map(async (view) => {
@@ -269,6 +272,47 @@ test("a returning tab reads immediately and a current 404 ends the viewer", asyn
   expect(held.requests).toHaveLength(3);
 });
 
+test("the two-second refresh can load a poll before the entry request finishes", async ({ page, request }) => {
+  const { path, api, snapshot } = await publish(request);
+  await freezeClock(page);
+  const held = await holdSnapshots(page, api);
+  await page.goto(path);
+  const initial = await held.read(0);
+  await expect(page.getByRole("status")).toHaveText("Loading poll…");
+
+  await page.clock.runFor(1_999);
+  expect(held.requests).toHaveLength(1);
+  await page.clock.runFor(1);
+  await send(await held.read(1), { ...snapshot, revision: 2 });
+  await expectCounts(tally(page), [0, 0]);
+
+  await send(initial, { ...snapshot, question: "Older ballot" });
+  await page.clock.runFor(2_000);
+  await send(await held.read(2), { ...snapshot, revision: 2 });
+  await expect(page.getByRole("heading", { name: question })).toBeVisible();
+  await expectCounts(tally(page), [0, 0]);
+});
+
+test("returning to a tab loads the poll immediately while the entry request is pending", async ({ page, request }) => {
+  const { path, api, snapshot } = await publish(request);
+  await freezeClock(page);
+  const held = await holdSnapshots(page, api);
+  await page.addInitScript(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+  });
+  await page.goto(path);
+  await held.read(0);
+  await page.clock.runFor(6_000);
+  expect(held.requests).toHaveLength(1);
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await send(await held.read(1), snapshot);
+  await expectCounts(tally(page), [0, 0]);
+});
+
 test("an explicit retry supersedes earlier reads and navigation ends the old view", async ({ page, request }) => {
   const { path, api } = await publish(request);
   const next = await publish(request, "The next poll");
@@ -278,12 +322,13 @@ test("an explicit retry supersedes earlier reads and navigation ends the old vie
   const initial = await held.read(0);
   await page.clock.runFor(10_000);
   await expect(page.getByText("Couldn't load the poll. Try again.")).toBeVisible();
+  await page.route("**" + api, (route) => route.continue(), { times: 1 });
   await page.getByRole("button", { name: "Retry" }).click();
-  await (await held.read(1)).continue();
   await expectCounts(tally(page), [0, 0]);
   await initial.fulfill({ status: 404 });
+  const nextReadIndex = held.requests.length;
   await page.clock.runFor(2_000);
-  const previousView = await held.read(2);
+  const previousView = await held.read(nextReadIndex);
 
   await page.goto(next.path);
   await previousView.fulfill({ status: 404 });
