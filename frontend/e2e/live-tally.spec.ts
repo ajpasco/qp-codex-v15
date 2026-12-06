@@ -298,6 +298,7 @@ test("confirmation refreshes immediately and discards pre-vote reads", async ({ 
   await page.goto(path);
   await (await held.read(0)).continue();
   await expectCounts(tally(page), [0, 0]);
+  await expect(page.getByRole("button", { name: "Submit vote" })).toBeEnabled();
   await page.clock.runFor(2_000);
   const beforeVote = await held.read(1);
   await page.getByRole("radio", { name: choices[0] }).click();
