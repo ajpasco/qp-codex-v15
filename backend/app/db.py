@@ -25,6 +25,10 @@ def database_engine(settings: DatabaseSettings) -> Engine:
     )
 
 
+def open_session(request: Request) -> Session:
+    return Session(request.app.state.engine)
+
+
 def request_session(request: Request) -> Iterator[Session]:
-    with Session(request.app.state.engine) as session:
+    with open_session(request) as session:
         yield session

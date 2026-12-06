@@ -15,7 +15,8 @@ def is_placeholder(value: str) -> bool:
 
 
 def is_placeholder_host(value: str) -> bool:
-    return value in PLACEHOLDER_HOSTS or value.endswith((".example", ".invalid"))
+    name = value.rstrip(".")
+    return name in PLACEHOLDER_HOSTS or name.endswith((".example", ".invalid"))
 
 
 class DatabaseSettings(BaseSettings):
