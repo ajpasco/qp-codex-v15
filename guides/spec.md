@@ -1,0 +1,64 @@
+# Guide: writing the tech spec
+
+For spec and spec-check.
+
+## Start from the PRD
+
+List the users, data, must-haves and any targets for user count, data size or speed. Design to those requirements.
+
+## Check current practice and prices
+
+Do a short web search before pricing tiers or writing stack rules. Prefer official docs for conventions and official pricing pages for costs and quotas. Cross-check layout and patterns with common practice. Follow stack or method choices under `## Founder's words`.
+
+Link each price and sourced stack decision to `## Sources` in `docs/spec.md`. Give each page's title, URL and published or updated date. Use the access date if no date is given. Keep the tier sources when adding stack sources. If search is unavailable, say so in the report and label unverified prices as estimates with assumptions.
+
+## Hosting
+
+Follow the founder's hosting answer. Their own host: design for it; show no hosting price. A budget: recommend a host within it, with the monthly cost. Build only: production-ready and deployable anywhere (settings from the environment, standard database setup, a health check, written deploy steps); no deploy. Design around a named host's limits. If a choice is unusually expensive on that host, say so in one sentence.
+
+## Design rules
+
+- Start with the fewest parts that meet every requirement. Add a queue, cache, service, database, plugin system or setting only for a named requirement or must-have.
+- Make growth possible without a rewrite. Follow the framework's data access conventions. Add a separate layer only if the PRD or a cited source calls for it.
+- Keep state off app memory and local disk so a second copy can run beside the first. Change the database schema only through migrations. Read settings and secrets from the environment.
+- Tie every layer, pattern or service to the PRD or a cited source. Say what breaks without it.
+
+## The three tiers
+
+Write Simple, Medium and Complex for the whole product. Each takes at most half a page, about 250 words, and covers:
+
+1. Stack, parts and hosting.
+2. What it handles and when it is outgrown. Give concurrent users, data size and team size.
+3. Build time in AI hours and monthly costs at expected use. Cite dated host pricing in `## Sources` or label the cost `estimate, no source`.
+4. What changes or stays when moving up, and how many AI hours that takes.
+
+Every tier meets every requirement. Keep one stack where you can. Moving up should add parts. Medium adds parts for a named kind of growth. Complex has parts that deploy on their own. Say what each owns.
+
+Recommend Simple unless the PRD calls for more. Quote the requirement Simple cannot meet if recommending Medium or Complex. Give a measurable trigger for moving up, such as a second team needing to deploy on its own.
+
+## Stack rules
+
+Write about a page per stack in `rules/<stack>.md`. Cover layers, folders, naming, errors and CI lint checks. Base each rule on the PRD or a cited source for the stack. Write rules that can be checked against a diff, such as "Read `<variable>` in `<settings file>` only." End with `## Enforced by CI`. Name each lint rule, its tool and its setting.
+
+## Founder-only settings
+
+Before the tier choice, list values only the founder knows, such as the sender address, domain or support email. The orchestrator asks when the founder picks and follows up before release if they say "later". Make them required in production as the architecture guide describes.
+
+## Baseline for Story 0
+
+Add `## Baseline for Story 0` after the tiers in `docs/spec.md`. The stories role copies it into `stories/STR-0.md`. Document the full regression command for batch QA. Add these to the common baseline, naming the tools for the chosen stack:
+
+- **Web**: run end-to-end tests in CI and set up a deploy preview per pull request. Share one engine setting across local QA and CI. Default to Chromium only and widen at the founder's direction. Document the setting in the project README. Use the host's built-in previews. If the preview needs a workflow, add it in the deploy workflow PR after the batch.
+- **Mobile**: build both platforms in CI. Set up signing for both and run a simulator build.
+- **Back end**: test API contracts, run migrations in CI and at deploy, and add a health check.
+- **Full stack**: use both web and back end lists.
+
+## Release settings
+
+Write one `release.*=value` per line in the root `release.config`. Set `release.deploy=no` unless the founder wants `./release merge` to wait for the deploy and run the live check. Set up deploys for the chosen host either way.
+
+- `release.migrations` matches migration files by glob.
+- `release.backup` backs up production data.
+- `release.deployed_commit` prints the deployed commit SHA.
+- `release.live_check` fails when production is unhealthy.
+- `release.wait_minutes` limits the deploy wait. Default 20.
