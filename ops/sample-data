@@ -31,3 +31,8 @@ while IFS= read -r option_id; do
 done <<< "$sample_votes"
 
 printf 'Sample poll: %s/p/%s\n' "$origin" "$share_id"
+printf '%s\n' \
+    'Open the link in two browser profiles. Vote in one and watch both tallies update.' \
+    'In one profile, use the browser network tools to go offline while keeping the poll open.' \
+    'After ten seconds, look for “Counts may be out of date.” beside the retained counts.' \
+    'Return the browser to online mode and watch the warning clear.'
