@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+case ${APP_ENV:-production} in
+    development|test) ;;
+    *) printf '%s is local-only and refuses production. Set APP_ENV=development for local use.\n' "${0##*/}" >&2; exit 1 ;;
+esac

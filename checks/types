@@ -1,3 +1,8 @@
 #!/usr/bin/env bash
-printf "fill in checks/types\n" >&2
-exit 1
+source "$(dirname "$0")/common"
+
+# Type generation reads the same config as Next's builds.
+export RELEASE_SHA
+RELEASE_SHA=$(git rev-parse HEAD)
+npm --prefix frontend run types
+(cd backend && .venv/bin/mypy --strict app)

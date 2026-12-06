@@ -1,3 +1,5 @@
 #!/usr/bin/env bash
-printf "fill in checks/lint\n" >&2
-exit 1
+source "$(dirname "$0")/common"
+
+npm --prefix frontend run lint
+backend/.venv/bin/ruff check backend ops/release_commands.py --config backend/pyproject.toml
