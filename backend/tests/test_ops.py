@@ -1,7 +1,9 @@
 import os
+import runpy
 import shutil
 import stat
 import subprocess
+import urllib.parse
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
@@ -29,6 +31,29 @@ def restore(archive, url):
     if container:
         command = ["docker", "exec", "-i", container, *command]
     return subprocess.run(command, input=archive.read_bytes(), capture_output=True, timeout=30)
+
+
+def test_backup_accepts_database_urls_without_query_parameters(monkeypatch):
+    parse_qsl = urllib.parse.parse_qsl
+
+    def parse_qsl_on_python_39(query, **kwargs):
+        # The macOS release runner rejects an empty query in strict mode.
+        if not query and kwargs.get("strict_parsing"):
+            raise ValueError("bad query field: ''")
+        return parse_qsl(query, **kwargs)
+
+    monkeypatch.setattr(urllib.parse, "parse_qsl", parse_qsl_on_python_39)
+    database_parameters = runpy.run_path(str(ROOT / "ops/release_commands.py"))["database_parameters"]
+    defaults = {
+        "host": "127.0.0.1",
+        "port": "5432",
+        "user": "backup",
+        "dbname": "polls",
+        "connect_timeout": "5",
+    }
+    for suffix, options in [("", {}), ("?", {}), ("?sslmode=require", {"sslmode": "require"})]:
+        monkeypatch.setenv("DATABASE_URL", f"postgresql://backup@127.0.0.1/polls{suffix}")
+        assert database_parameters() == ({**defaults, **options}, None)
 
 
 def test_migrated_backup_restores_to_a_separate_database(tmp_path, empty_database):
