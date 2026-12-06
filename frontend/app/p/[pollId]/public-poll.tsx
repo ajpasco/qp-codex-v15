@@ -11,8 +11,7 @@ import { VotingBallot } from "./voting-ballot";
 
 const TALLY_FRESHNESS_MS = 10_000;
 
-function Tally({ options, stale }: Pick<PollSnapshot, "options"> & { stale: boolean }) {
-  const total = options.reduce((sum, option) => sum + option.count, 0);
+function Tally({ options, stale, total }: Pick<PollSnapshot, "options"> & { stale: boolean; total: number }) {
   return (
     <aside className="readout" aria-labelledby="tally-heading">
       <div className="tally-heading">
@@ -90,12 +89,16 @@ export function PublicPoll({ pollId }: { pollId: string }) {
       if (controller.signal.aborted) return;
 
       const previous = lastSuccess.current;
-      if (response.kind === "unavailable" || (entryRead && response.kind === "failed" && !previous)) {
+      if (response.kind === "unavailable") {
         stop();
         setResult(response);
         return;
       }
-      if (response.kind !== "loaded") return;
+      if (response.kind === "failed") {
+        // The entry error offers Retry while background reads can still recover this attempt.
+        if (entryRead && !previous) setResult(response);
+        return;
+      }
       const { revision } = response.snapshot;
       if (previous && revision < previous.revision) return;
 
@@ -125,14 +128,23 @@ export function PublicPoll({ pollId }: { pollId: string }) {
 
   if (result?.kind === "loaded") {
     const { question, options } = result.snapshot;
+    const total = options.reduce((sum, option) => sum + option.count, 0);
+    const headerStatus = stale ? (
+      <span className={`${styles.headerStatus} ${styles.lastKnown}`}>Last known · {formatTotal(total)}</span>
+    ) : (
+      <span className={`${styles.headerStatus} ${styles.liveStatus}`}>
+        <span className={styles.liveDesktop}>Live results</span>
+        <span className={styles.livePhone}>Live · {formatTotal(total)}</span>
+      </span>
+    );
     return (
-      <PollShell wide>
+      <PollShell wide headerStatus={headerStatus}>
         <div className="panel-body split">
           <div>
             <h1 className="question">{question}</h1>
             <VotingBallot pollId={result.pollId} options={options} onConfirmed={refreshAfterVote} />
           </div>
-          <Tally options={options} stale={stale} />
+          <Tally options={options} stale={stale} total={total} />
         </div>
       </PollShell>
     );
