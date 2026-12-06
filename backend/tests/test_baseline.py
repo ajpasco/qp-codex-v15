@@ -164,3 +164,32 @@ def test_production_startup_rejects_qualified_placeholder_hosts(
     monkeypatch.setenv(name, value)
     with pytest.raises(SystemExit, match=f"^Invalid or missing settings: {name}$"):
         create_app()
+
+
+def test_readiness_accepts_a_successor_that_supports_the_running_package(settings_env):
+    from app.main import create_app
+
+    migrate()
+    with TestClient(create_app()) as client:
+        assert client.get("/api/health").status_code == 200
+
+        with psycopg.connect(settings_env) as db:
+            packaged_revision, = db.execute("SELECT version_num FROM alembic_version").fetchone()
+            # Simulate a migration committing the new head and its compatibility together.
+            db.execute("CREATE TABLE rollout_example (id integer PRIMARY KEY)")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS schema_compatibility (
+                    installed_revision varchar(32), compatible_revision varchar(32),
+                    PRIMARY KEY (installed_revision, compatible_revision)
+                )
+                """)
+            db.execute("UPDATE alembic_version SET version_num = 'rollout_successor'")
+            db.execute(
+                "INSERT INTO schema_compatibility VALUES ('rollout_successor', %s)",
+                (packaged_revision,),
+            )
+        assert client.get("/api/health").status_code == 200
+
+        with psycopg.connect(settings_env) as db:
+            db.execute("UPDATE alembic_version SET version_num = 'undeclared_successor'")
+        assert client.get("/api/health").status_code == 503
