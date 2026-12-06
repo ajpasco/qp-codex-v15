@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Sourced by the three PR checks. Bootstrap from tools available on GitHub's runner.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+export NEXT_TELEMETRY_DISABLED=1
+
+node_version=$(cat frontend/.node-version)
+npm_version=10.9.9
+if [[ $(node --version 2>/dev/null || :) != "v$node_version" ||
+      $(npm --version 2>/dev/null || :) != "$npm_version" ]]; then
+    export QUICK_POLL_CHECK="$PWD/checks/${0##*/}"
+    exec npm exec --yes --package="node@$node_version" --package="npm@$npm_version" \
+        -c 'bash "$QUICK_POLL_CHECK"'
+fi
+
+uv_version=0.13.8
+quick_poll_uv=(uv)
+installed_uv=$(uv --version 2>/dev/null || :)
+if [[ $installed_uv != "uv $uv_version" && $installed_uv != "uv $uv_version "* ]]; then
+    quick_poll_uv=(pipx run --spec "uv==$uv_version" uv)
+fi
+quick_poll_sync() {
+    local python_version
+    python_version=$(cat backend/.python-version)
+    "${quick_poll_uv[@]}" sync --project backend --locked --python "$python_version"
+}
+
+npm --prefix frontend ci --no-audit --no-fund
+quick_poll_sync

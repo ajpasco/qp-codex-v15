@@ -1,3 +1,113 @@
 #!/usr/bin/env bash
-printf "fill in checks/test\n" >&2
-exit 1
+source "$(dirname "$0")/common"
+
+browser=${E2E_BROWSER-chromium}
+case $browser in
+    chromium|firefox|webkit) ;;
+    *) printf 'E2E_BROWSER must be chromium, firefox, or webkit\n' >&2; exit 1 ;;
+esac
+
+scratch=$(mktemp -d)
+pg_container=
+api_pid=
+web_pid=
+cleanup() {
+    for pid in "$web_pid" "$api_pid"; do
+        if [[ -n $pid ]]; then
+            kill "$pid" 2>/dev/null || :
+            wait "$pid" 2>/dev/null || :
+        fi
+    done
+    if [[ -n $pg_container ]]; then docker rm -f "$pg_container" >/dev/null 2>&1 || :; fi
+    rm -rf "$scratch"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+postgres_image=$(cat ops/postgres-image)
+pg_password=$(openssl rand -hex 24)
+pg_container=$(POSTGRES_PASSWORD=$pg_password docker run --rm -d \
+    -e POSTGRES_USER=quick_poll -e POSTGRES_PASSWORD -e POSTGRES_DB=quick_poll \
+    -p 127.0.0.1::5432 "$postgres_image")
+for (( attempt = 0; attempt < 60; attempt++ )); do
+    if docker exec "$pg_container" pg_isready -q -h 127.0.0.1 -U quick_poll; then break; fi
+    sleep 1
+done
+if (( attempt == 60 )); then
+    printf 'Disposable PostgreSQL did not start.\n' >&2
+    exit 1
+fi
+pg_address=$(docker port "$pg_container" 5432/tcp)
+export DATABASE_URL="postgresql://quick_poll:$pg_password@$pg_address/quick_poll"
+export QUICK_POLL_TEST_POSTGRES_CONTAINER="$pg_container"
+
+# Rehearse pg_dump with the same client as the disposable server, including on macOS.
+mkdir "$scratch/bin"
+cat > "$scratch/bin/pg_dump" <<'DUMP'
+#!/usr/bin/env bash
+set -euo pipefail
+exec docker exec -i -e PGPASSWORD "$QUICK_POLL_TEST_POSTGRES_CONTAINER" bash -c '
+    set -eu
+    umask 077
+    service=$(mktemp)
+    trap '\''rm -f "$service"'\'' EXIT
+    cat > "$service"
+    PGSERVICEFILE=$service pg_dump "$@"
+' bash "$@" < "$PGSERVICEFILE"
+DUMP
+chmod +x "$scratch/bin/pg_dump"
+
+export RELEASE_SHA
+RELEASE_SHA=$(git rev-parse HEAD)
+(
+    cd backend
+    .venv/bin/alembic upgrade head
+    .venv/bin/alembic check
+    PATH="$scratch/bin:$PWD/.venv/bin:$PATH" pytest -q
+)
+
+api_python="$PWD/backend/.venv/bin/python"
+"$api_python" backend/build_release.py "$scratch/backend"
+(
+    cd "$scratch/backend"
+    unset RELEASE_SHA
+    export APP_ENV=production PUBLIC_ORIGIN=https://poll.test
+    exec "$api_python" -m app --port 0
+) >"$scratch/api.log" 2>&1 &
+api_pid=$!
+
+wait_origin() {
+    local pid=$1 log=$2 path=$3 origin
+    for (( attempt = 0; attempt < 100; attempt++ )); do
+        origin=$(sed -nE 's/.*(http:\/\/127\.0\.0\.1:[0-9]+).*/\1/p' "$log" | head -n 1)
+        if [[ -n $origin ]] && curl -fsS --max-time 2 "$origin$path" >/dev/null 2>&1; then
+            printf '%s\n' "$origin"
+            return
+        fi
+        if ! kill -0 "$pid" 2>/dev/null; then break; fi
+        sleep 0.2
+    done
+    cat "$log" >&2
+    return 1
+}
+
+export API_ORIGIN
+API_ORIGIN=$(wait_origin "$api_pid" "$scratch/api.log" /api/health)
+npm --prefix frontend run build
+(
+    cd frontend
+    # The production revision and local API rewrite come from the package built above.
+    unset RELEASE_SHA API_ORIGIN
+    exec node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 0
+) >"$scratch/web.log" 2>&1 &
+web_pid=$!
+export PUBLIC_ORIGIN
+PUBLIC_ORIGIN=$(wait_origin "$web_pid" "$scratch/web.log" /)
+bash ops/live-check
+[[ $(bash ops/deployed-commit) == "$RELEASE_SHA" ]]
+
+playwright_install=(install)
+if [[ ${GITHUB_ACTIONS:-} == true ]]; then playwright_install+=(--with-deps); fi
+(cd frontend && node_modules/.bin/playwright "${playwright_install[@]}" "$browser")
+npm --prefix frontend run e2e
