@@ -1,4 +1,6 @@
 import json
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -12,14 +14,27 @@ from fastapi.testclient import TestClient
 
 BACKEND = Path(__file__).resolve().parents[1]
 SHA = "0123456789abcdef0123456789abcdef01234567"
+OTHER_SHA = "fedcba9876543210fedcba9876543210fedcba98"
+
+
+@pytest.fixture(scope="module")
+def packaged_backend(tmp_path_factory):
+    destination = tmp_path_factory.mktemp("release") / "backend"
+    result = subprocess.run(
+        [sys.executable, "build_release.py", str(destination)], cwd=BACKEND,
+        env={**os.environ, "RELEASE_SHA": SHA}, capture_output=True, text=True, timeout=5,
+    )
+    assert result.returncode == 0, result.stderr
+    return destination
 
 
 @pytest.fixture
-def settings_env(monkeypatch, empty_database):
+def settings_env(monkeypatch, empty_database, packaged_backend):
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("PUBLIC_ORIGIN", "https://poll.test")
     monkeypatch.setenv("DATABASE_URL", empty_database)
-    monkeypatch.setenv("RELEASE_SHA", SHA)
+    monkeypatch.delenv("RELEASE_SHA", raising=False)
+    monkeypatch.setattr("app.settings.PACKAGED_REVISION", packaged_backend / "app/release-sha")
     return empty_database
 
 
@@ -112,13 +127,13 @@ def test_readiness_deadline_includes_connection_setup(settings_env, monkeypatch)
 
 
 @pytest.mark.parametrize(
-    "missing", ["PUBLIC_ORIGIN", "DATABASE_URL", "RELEASE_SHA"]
+    "missing", ["PUBLIC_ORIGIN", "DATABASE_URL"]
 )
-def test_production_startup_names_missing_settings(settings_env, monkeypatch, missing):
+def test_production_startup_names_missing_settings(settings_env, monkeypatch, missing, packaged_backend):
     monkeypatch.delenv(missing)
     result = subprocess.run(
         [sys.executable, "-m", "app"],
-        cwd=BACKEND,
+        cwd=packaged_backend,
         capture_output=True,
         text=True,
         timeout=5,
@@ -129,24 +144,103 @@ def test_production_startup_names_missing_settings(settings_env, monkeypatch, mi
     assert settings_env not in diagnostic
 
 
-def test_invalid_settings_do_not_echo_values(settings_env, monkeypatch):
+def test_invalid_settings_do_not_echo_values(settings_env, monkeypatch, packaged_backend):
     private = "baseline-private-setting-value"
     monkeypatch.setenv("DATABASE_URL", f"not-postgres-{private}")
     monkeypatch.setenv("PUBLIC_ORIGIN", "http://poll.test")
-    monkeypatch.setenv("RELEASE_SHA", "0" * 40)
     result = subprocess.run(
         [sys.executable, "-m", "app"],
-        cwd=BACKEND,
+        cwd=packaged_backend,
         capture_output=True,
         text=True,
         timeout=5,
     )
     diagnostic = result.stdout + result.stderr
     assert result.returncode != 0
-    assert all(key in diagnostic for key in ("DATABASE_URL", "PUBLIC_ORIGIN", "RELEASE_SHA"))
+    assert all(key in diagnostic for key in ("DATABASE_URL", "PUBLIC_ORIGIN"))
     assert private not in diagnostic
     assert "http://poll.test" not in diagnostic
-    assert "0" * 40 not in diagnostic
+
+
+def startup_environment():
+    env = {
+        **os.environ,
+        "APP_ENV": "production",
+        "DATABASE_URL": "postgresql://quick_poll@127.0.0.1/quick_poll",
+        "PUBLIC_ORIGIN": "https://poll.test",
+    }
+    env.pop("RELEASE_SHA", None)
+    return env
+
+
+def request_version(directory, env):
+    probe = """
+import json
+from fastapi.testclient import TestClient
+from app.main import create_app
+
+with TestClient(create_app()) as client:
+    response = client.get('/api/version')
+    assert response.status_code == 200
+    assert response.headers['cache-control'] == 'no-store'
+    print(json.dumps(response.json()))
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", probe], cwd=directory, env=env,
+        capture_output=True, text=True, timeout=5,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout.splitlines()[-1])
+
+
+def test_packaged_revision_survives_restarts_with_a_different_environment(packaged_backend):
+    env = startup_environment()
+    for runtime in (env, {**env, "RELEASE_SHA": OTHER_SHA}):
+        assert request_version(packaged_backend, runtime) == {"sha": SHA}
+
+
+def test_local_development_uses_the_checkout_revision():
+    env = {**startup_environment(), "APP_ENV": "development", "RELEASE_SHA": SHA}
+    assert request_version(BACKEND, env) == {"sha": SHA}
+
+
+@pytest.mark.parametrize("stamp", [None, "invalid-build-revision-value"])
+def test_production_rejects_missing_or_invalid_stamp(packaged_backend, tmp_path, stamp):
+    package = shutil.copytree(packaged_backend, tmp_path / "backend")
+    revision = package / "app/release-sha"
+    if stamp is None:
+        revision.unlink()
+    else:
+        revision.write_text(stamp, encoding="utf-8")
+
+    result = subprocess.run(
+        [sys.executable, "-m", "app", "--port", "0"], cwd=package,
+        env={**startup_environment(), "RELEASE_SHA": OTHER_SHA},
+        capture_output=True, text=True, timeout=5,
+    )
+    assert result.returncode != 0
+    diagnostic = result.stdout + result.stderr
+    assert "RELEASE_SHA" in diagnostic
+    assert OTHER_SHA not in diagnostic
+    if stamp is not None:
+        assert stamp not in diagnostic
+
+
+@pytest.mark.parametrize("build_sha", [None, "0" * 40, "invalid-build-revision-value"])
+def test_packaging_rejects_missing_or_invalid_revision(tmp_path, build_sha):
+    env = startup_environment()
+    if build_sha is not None:
+        env["RELEASE_SHA"] = build_sha
+    destination = tmp_path / "backend"
+    result = subprocess.run(
+        [sys.executable, "build_release.py", str(destination)], cwd=BACKEND,
+        env=env, capture_output=True, text=True, timeout=5,
+    )
+    assert result.returncode != 0
+    assert "RELEASE_SHA" in result.stderr
+    assert not destination.exists()
+    if build_sha is not None:
+        assert build_sha not in result.stderr
 
 
 @pytest.mark.parametrize(
