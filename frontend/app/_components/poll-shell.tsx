@@ -1,0 +1,40 @@
+import type { ReactNode } from "react";
+
+import "../globals.css";
+
+const marks = {
+  poll: <path d="M5 19h14M7 15v-3m5 3V5m5 10V8" />,
+  plus: <path d="M12 5v14M5 12h14" />,
+  remove: <path d="M6 6l12 12M18 6 6 18" />,
+  link: <path d="M10 13a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-2 2m2 5a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l2-2" />,
+  copy: <><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 4H6a2 2 0 0 0-2 2v10" /></>,
+  arrow: <path d="M5 12h14m-6-6 6 6-6 6" />,
+  check: <path d="m5 12 4 4L19 6" />,
+  alert: <><circle cx="12" cy="12" r="9" /><path d="M12 8v5m0 3h.01" /></>,
+};
+
+export function Icon({ name }: { name: keyof typeof marks }) {
+  return <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">{marks[name]}</svg>;
+}
+
+export function PollShell({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
+  return (
+    <main className={wide ? "workspace workspace-wide" : "workspace"}>
+      <div className="poll-panel">
+        <header className="app-bar">
+          <span className="wordmark"><span className="brand-mark"><Icon name="poll" /></span>Quick Poll</span>
+        </header>
+        {children}
+      </div>
+    </main>
+  );
+}
+
+export function Notice({ children, tone }: { children: ReactNode; tone: "bad" | "warn" | "good" }) {
+  return (
+    <p className={`notice ${tone}`} role={tone === "bad" ? "alert" : "status"}>
+      <Icon name={tone === "good" ? "check" : "alert"} />
+      <span>{children}</span>
+    </p>
+  );
+}

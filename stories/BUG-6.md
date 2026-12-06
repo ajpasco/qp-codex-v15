@@ -1,0 +1,21 @@
+# BUG-6 — Match the type and share-field styling
+Severity: low
+Category: visual
+Visible: yes
+Product: yes
+Files: frontend/app/globals.css, frontend/app/_components/share-poll.tsx, frontend/e2e/**
+Status: backlog
+
+## What
+
+Match the approved type and share-field styling on the create and share screens. Keep long links visible and selectable on a phone.
+
+## Test matrix
+
+| Case | Kind | Expected |
+| --- | --- | --- |
+| Create and share at 390 and 1280 pixels | works | Typography and field styling match the agreed design and the user can copy the full URL. |
+
+## Notes
+
+STR-1 QA saw system fonts and a shaded, wrapping share field where the mockup used different fonts and a white, single-line field.

@@ -62,7 +62,7 @@ APP_ENV=development bash ops/sample-data
 APP_ENV=development bash ops/read-messages
 ```
 
-The sample-data entry point is ready for later poll fixtures. Quick Poll sends no messages, so the outbox is empty. Both commands require a local environment.
+With both services running and the database migrated, the sample-data command publishes a book-swap poll at the local Next.js origin and prints its share URL. Open it to see the question, both options, and the zero-vote tally. Quick Poll sends no messages, so the outbox is empty. Both commands require a local environment.
 
 ## Checks
 

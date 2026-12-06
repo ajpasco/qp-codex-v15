@@ -1,7 +1,5 @@
+import { CreatePoll } from "./_components/create-poll";
+
 export default function Home() {
-  return (
-    <main>
-      <h1>Quick Poll</h1>
-    </main>
-  );
+  return <CreatePoll />;
 }
