@@ -1,73 +1,34 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
-import { loadVotingMarker } from "../../../lib/poll-storage";
-import { loadPersonalChoice, POLL_REFRESH_MS, type PollSnapshot, submitVote } from "../../../lib/polls";
+import { type PollSnapshot, submitVote } from "../../../lib/polls";
 import { Icon, Notice } from "../../_components/poll-shell";
+import type { VotingAccess } from "./use-poll-access";
 import styles from "./voting-ballot.module.css";
 
-type VotingAccess =
-  | { kind: "checking" }
-  | { kind: "blocked" }
-  | { kind: "ready"; marker: string }
-  | { kind: "confirmed"; optionId: string };
-
 export function VotingBallot({
-  pollId, options, onConfirmed,
+  pollId, options, access, refresh, editing,
 }: {
   pollId: string;
   options: PollSnapshot["options"];
-  onConfirmed: () => void;
+  access: VotingAccess;
+  refresh: (snapshot?: PollSnapshot) => void;
+  editing: boolean;
 }) {
-  const [access, setAccess] = useState<VotingAccess>({ kind: "checking" });
+  const [confirmed, setConfirmed] = useState<string | null>(null);
   const [selection, setSelection] = useState("");
-  const [submission, setSubmission] = useState<"idle" | "missing" | "pending" | "failed">("idle");
+  const [submission, setSubmission] = useState<"idle" | "missing" | "pending" | "failed" | "changed">("idle");
   const vote = useRef<AbortController | null>(null);
 
-  useEffect(() => {
-    const lookup = new AbortController();
-    let tick: number | undefined;
-    let inFlight = false;
+  const selectionAvailable = options.some(({ id }) => id === selection);
+  const choiceChanged = submission === "changed" || (selection !== "" && !selectionAvailable);
 
-    async function initialize() {
-      const marker = await loadVotingMarker(pollId);
-      if (lookup.signal.aborted) return;
-      if (marker === null) {
-        setAccess({ kind: "blocked" });
-        return;
-      }
-
-      async function check(retainedMarker: string) {
-        if (inFlight || lookup.signal.aborted) return;
-        inFlight = true;
-        const result = await loadPersonalChoice(pollId, retainedMarker, lookup.signal);
-        inFlight = false;
-        if (result === null || lookup.signal.aborted) return;
-        window.clearInterval(tick);
-        if (result.option_id === null) {
-          setAccess({ kind: "ready", marker: retainedMarker });
-        } else {
-          setAccess({ kind: "confirmed", optionId: result.option_id });
-          onConfirmed();
-        }
-      }
-
-      tick = window.setInterval(() => { void check(marker); }, POLL_REFRESH_MS);
-      void check(marker);
-    }
-
-    void initialize();
-    return () => {
-      lookup.abort();
-      window.clearInterval(tick);
-      vote.current?.abort();
-    };
-  }, [pollId, onConfirmed]);
+  useEffect(() => () => vote.current?.abort(), []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (access.kind !== "ready" || vote.current) return;
-    if (!options.some(({ id }) => id === selection)) {
-      setSubmission("missing");
+    if (!selectionAvailable) {
+      setSubmission(choiceChanged ? "changed" : "missing");
       event.currentTarget.querySelector("input")?.focus();
       return;
     }
@@ -75,20 +36,31 @@ export function VotingBallot({
     const request = new AbortController();
     vote.current = request;
     setSubmission("pending");
-    const optionId = await submitVote(pollId, access.marker, selection, request.signal);
+    const result = await submitVote(pollId, access.marker, selection, request.signal);
     if (request.signal.aborted) return;
     vote.current = null;
-    if (optionId === null) {
-      setSubmission("failed");
-    } else {
-      setSubmission("idle");
-      setAccess({ kind: "confirmed", optionId });
-      onConfirmed();
+    switch (result.kind) {
+      case "confirmed":
+        setSubmission("idle");
+        setConfirmed(result.optionId);
+        refresh();
+        break;
+      case "changed":
+        setSelection("");
+        setSubmission("changed");
+        refresh(result.snapshot);
+        break;
+      case "failed":
+        setSubmission("failed");
+        break;
     }
   }
 
-  if (access.kind === "confirmed") {
-    const recorded = options.find(({ id }) => id === access.optionId);
+  if (editing) return null;
+
+  const confirmedOption = confirmed ?? (access.kind === "confirmed" ? access.optionId : null);
+  if (confirmedOption !== null) {
+    const recorded = options.find(({ id }) => id === confirmedOption);
     return (
       <div className={styles.receipt}>
         <Notice tone="good">
@@ -98,8 +70,8 @@ export function VotingBallot({
           <h2 className="options-heading">Ballot</h2>
           <ul className="choices" role="list">
             {options.map(({ id, label }) => (
-              <li key={id} className={id === access.optionId ? `choice ${styles.chosen}` : "choice"}>
-                {id === access.optionId && <Icon name="check" />}
+              <li key={id} className={id === confirmedOption ? `choice ${styles.chosen}` : "choice"}>
+                {id === confirmedOption && <Icon name="check" />}
                 <span>{label}</span>
               </li>
             ))}
@@ -116,7 +88,8 @@ export function VotingBallot({
       <fieldset disabled={disabled} className={styles.fieldset}>
         <legend>Choose one option.</legend>
         {access.kind === "blocked" && <Notice tone="warn">Allow this browser to save site data to vote.</Notice>}
-        {submission === "failed" && <Notice tone="bad">We couldn&apos;t confirm your vote. Try again.</Notice>}
+        {choiceChanged && !pending && <Notice tone="bad">That option changed. Choose again.</Notice>}
+        {submission === "failed" && !choiceChanged && <Notice tone="bad">We couldn&apos;t confirm your vote. Try again.</Notice>}
         <div className="choices">
           {options.map(({ id, label }) => (
             <label key={id} className={`choice ${styles.option}`}>
@@ -129,7 +102,7 @@ export function VotingBallot({
                 checked={selection === id}
                 onChange={() => {
                   setSelection(id);
-                  if (submission === "missing") setSubmission("idle");
+                  if (submission === "missing" || choiceChanged) setSubmission("idle");
                 }}
               />
               <span className={styles.radio} aria-hidden="true" />
@@ -137,11 +110,11 @@ export function VotingBallot({
             </label>
           ))}
         </div>
-        {submission === "missing" && <Notice tone="bad">Choose an option to vote.</Notice>}
+        {submission === "missing" && !choiceChanged && <Notice tone="bad">Choose an option to vote.</Notice>}
       </fieldset>
       <div className="actions" aria-live="polite">
         <button tabIndex={0} className="button primary" type="submit" disabled={disabled}>
-          {pending ? "Submitting vote…" : submission === "failed" ? "Try again" : "Submit vote"}
+          {pending ? "Submitting vote…" : submission === "failed" && !choiceChanged ? "Try again" : "Submit vote"}
         </button>
         <p className="hint">{access.kind === "checking" ? "Checking voting access…" : "One vote per browser"}</p>
       </div>

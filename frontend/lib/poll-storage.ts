@@ -3,6 +3,7 @@ import { privateToken } from "./polls";
 const DATABASE = "quick-poll";
 const STORE = "proofs";
 const STORAGE_DEADLINE_MS = 1500;
+const privateTokenPattern = /^[0-9a-f]{64}$/;
 
 function openProofs(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -80,6 +81,20 @@ export function saveCreatorProof(shareId: string, proof: string): Promise<boolea
   return verifiedWrite("creator:" + shareId, proof);
 }
 
+// An unreadable store is undefined. A successful read without valid proof is null.
+export async function loadCreatorProof(pollId: string): Promise<string | null | undefined> {
+  try {
+    const database = await openProofs();
+    try {
+      const proof = await transact(database, "readonly", (store) => store.get("creator:" + pollId));
+      return typeof proof === "string" && privateTokenPattern.test(proof) ? proof : null;
+    } finally {
+      database.close();
+    }
+  } catch {
+    return undefined;
+  }
+}
 
 export async function loadVotingMarker(pollId: string): Promise<string | null> {
   const key = "vote:" + pollId;
@@ -97,7 +112,7 @@ export async function loadVotingMarker(pollId: string): Promise<string | null> {
       });
       const saved = await transact(database, "readonly", (store) => store.get(key));
       const expected = existing === undefined ? candidate : existing;
-      return typeof saved === "string" && saved === expected && /^[0-9a-f]{64}$/.test(saved)
+      return typeof saved === "string" && saved === expected && privateTokenPattern.test(saved)
         ? saved : null;
     } finally {
       database.close();

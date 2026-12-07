@@ -64,6 +64,15 @@ APP_ENV=development bash ops/read-messages
 
 With both services running and the database migrated, the sample-data command publishes a book-swap poll with three sample votes and prints its share URL. Open it, choose an option, and submit your vote. Reopen the link in the same browser profile to see your recorded choice and the updated tally. Open it in a separate browser profile to see the tally and a fresh ballot.
 
+To try editing with sample ballots, run the following from the repository root on a machine with a desktop session.
+
+```sh
+(cd frontend && npx playwright install chromium)
+APP_ENV=development bash ops/sample-data --edit
+```
+
+The command opens two tabs in a temporary Chromium profile. Use **Edit poll** on the book-swap poll to save or cancel a draft. The garden cleanup poll already has a vote and shows that editing is closed. The creating profile retains the proof for both polls until you quit Chromium.
+
 Quick Poll sends no messages, so the outbox is empty. Both commands require a local environment.
 
 ## Checks

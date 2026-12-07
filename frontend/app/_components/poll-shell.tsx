@@ -5,6 +5,7 @@ import "../globals.css";
 const marks = {
   poll: <path d="M5 19h14M7 15v-3m5 3V5m5 10V8" />,
   plus: <path d="M12 5v14M5 12h14" />,
+  edit: <path d="m4 20 4.5-1 11-11a2.1 2.1 0 0 0-3-3l-11 11L4 20Zm11-13 3 3" />,
   remove: <path d="M6 6l12 12M18 6 6 18" />,
   link: <path d="M10 13a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-2 2m2 5a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l2-2" />,
   copy: <><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 4H6a2 2 0 0 0-2 2v10" /></>,

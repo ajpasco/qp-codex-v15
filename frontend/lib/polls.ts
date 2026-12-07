@@ -1,4 +1,4 @@
-const DEADLINE_MS = 10_000;
+export const POLL_REQUEST_DEADLINE_MS = 10_000;
 export const POLL_REFRESH_MS = 2_000;
 
 export type Ballot = { question: string; options: string[] };
@@ -23,7 +23,18 @@ export type LoadResult =
   | { kind: "unavailable" }
   | { kind: "failed" };
 
-type PersonalChoice = { option_id: string | null };
+type PersonalPoll = { option_id: string | null; can_manage: boolean };
+type EditResult =
+  | { kind: "saved"; snapshot: PollSnapshot }
+  | { kind: "invalid"; errors: BallotErrors }
+  | { kind: "closed" }
+  | { kind: "conflict"; revision: number }
+  | { kind: "proof_required" }
+  | { kind: "failed" };
+type VoteResult =
+  | { kind: "confirmed"; optionId: string }
+  | { kind: "changed"; snapshot: PollSnapshot }
+  | { kind: "failed" };
 
 export function privateToken(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -34,6 +45,7 @@ async function pollRequest<Result>(
   url: string,
   options: RequestInit,
   read: (response: Response) => Promise<Result>,
+  timeout = POLL_REQUEST_DEADLINE_MS,
 ): Promise<Result> {
   const controller = new AbortController();
   const signal = options.signal
@@ -44,7 +56,7 @@ async function pollRequest<Result>(
     timer = window.setTimeout(() => {
       reject(new Error("Poll request timed out"));
       controller.abort();
-    }, DEADLINE_MS);
+    }, timeout);
   });
   try {
     const response = fetch(url, { ...options, cache: "no-store", signal }).then(read);
@@ -94,17 +106,21 @@ export async function loadPoll(id: string, signal: AbortSignal): Promise<LoadRes
   }
 }
 
-export async function loadPersonalChoice(
-  id: string, marker: string, signal: AbortSignal,
-): Promise<PersonalChoice | null> {
+export async function loadPersonalPoll(
+  id: string, marker: string | null, proof: string | null, signal: AbortSignal,
+): Promise<PersonalPoll | null> {
+  const headers: Record<string, string> = {};
+  if (marker) headers["X-Vote-Marker"] = marker;
+  if (proof) headers["X-Creator-Proof"] = proof;
   try {
     return await pollRequest(
       "/api/polls/" + encodeURIComponent(id) + "/me",
-      { headers: { "X-Vote-Marker": marker }, signal },
+      { headers, signal },
       async (response) => {
         if (!response.ok) return null;
-        const { option_id } = await response.json();
-        return typeof option_id === "string" || option_id === null ? { option_id } : null;
+        const { option_id, can_manage } = await response.json();
+        if (typeof option_id !== "string" && option_id !== null) return null;
+        return { option_id, can_manage: can_manage === true };
       },
     );
   } catch {
@@ -112,11 +128,52 @@ export async function loadPersonalChoice(
   }
 }
 
+export async function savePollEdit(
+  id: string, proof: string, ballot: Ballot, baseRevision: number, signal: AbortSignal, deadline: number,
+): Promise<EditResult> {
+  const remaining = deadline - performance.now();
+  if (remaining <= 0) return { kind: "failed" };
+  try {
+    return await pollRequest<EditResult>(
+      "/api/polls/" + encodeURIComponent(id),
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", "X-Creator-Proof": proof },
+        body: JSON.stringify({ ...ballot, base_revision: baseRevision }),
+        signal,
+      },
+      async (response) => {
+        if (response.ok) return { kind: "saved", snapshot: await response.json() };
+        if (response.status === 403 && (await response.json()).detail === "creator_proof_required") {
+          return { kind: "proof_required" };
+        }
+        if (response.status === 409) {
+          const { detail } = await response.json();
+          if (detail === "editing_closed") return { kind: "closed" };
+          if (detail === "edit_conflict") {
+            const tag = /^"([1-9]\d*)"$/.exec(response.headers.get("ETag") ?? "");
+            const revision = Number(tag?.[1]);
+            if (Number.isSafeInteger(revision)) return { kind: "conflict", revision };
+          }
+        }
+        if (response.status === 422) {
+          const { errors } = await response.json();
+          if (errors) return { kind: "invalid", errors };
+        }
+        return { kind: "failed" };
+      },
+      remaining,
+    );
+  } catch {
+    return { kind: "failed" };
+  }
+}
+
 export async function submitVote(
   id: string, marker: string, optionId: string, signal: AbortSignal,
-): Promise<string | null> {
+): Promise<VoteResult> {
   try {
-    return await pollRequest(
+    return await pollRequest<VoteResult>(
       "/api/polls/" + encodeURIComponent(id) + "/votes",
       {
         method: "POST",
@@ -125,13 +182,19 @@ export async function submitVote(
         signal,
       },
       async (response) => {
-        if (!response.ok) return null;
-        const { option_id } = await response.json();
-        return typeof option_id === "string" ? option_id : null;
+        if (response.ok) {
+          const { option_id } = await response.json();
+          if (typeof option_id === "string") return { kind: "confirmed", optionId: option_id };
+        }
+        if (response.status === 409) {
+          const { detail, snapshot } = await response.json();
+          if (detail === "invalid_option" && snapshot) return { kind: "changed", snapshot };
+        }
+        return { kind: "failed" };
       },
     );
   } catch {
-    return null;
+    return { kind: "failed" };
   }
 }
 
