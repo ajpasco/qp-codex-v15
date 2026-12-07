@@ -41,7 +41,10 @@ try {
     );
     await editable.getByRole("button", { name: "Edit poll" }).waitFor();
     console.log(`Editable poll: ${editable.url()}\nVoting started: ${closed.url()}`);
-    console.log("Use the two Chromium tabs to walk through the creator views. Quit Chromium to end the demo.");
+    console.log("On the book-swap tab, open Delete poll and choose Cancel to keep the ballot.");
+    console.log("Open the garden-cleanup link in a separate browser while keeping the creator tab open.");
+    console.log("Confirm Delete poll in the creator tab and watch the other browser show that the poll is unavailable.");
+    console.log("Quit the sample Chromium window to end the demo.");
     await new Promise((resolve) => browser.once("disconnected", resolve));
 } finally {
     await browser.close();

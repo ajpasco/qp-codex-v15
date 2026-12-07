@@ -2,11 +2,18 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { loadCreatorProof } from "../../../lib/poll-storage";
 import {
-  loadPoll, type LoadResult, POLL_REFRESH_MS, POLL_REQUEST_DEADLINE_MS,
+  deletePoll, loadPoll, type LoadResult, POLL_REFRESH_MS, POLL_REQUEST_DEADLINE_MS, privateToken,
 } from "../../../lib/polls";
-import { Notice, PollShell } from "../../_components/poll-shell";
+import { Notice, PollShell, UnavailablePoll } from "../../_components/poll-shell";
+import { DeletePoll } from "./delete-poll";
 import { PollView } from "./poll-view";
+
+type DeleteTarget = { pollId: string; proof: string };
+type Deletion =
+  | (DeleteTarget & { kind: "confirm" | "pending" | "failed" })
+  | { kind: "deleted" };
 
 export function PublicPoll({ pollId }: { pollId: string }) {
   const [attempt, setAttempt] = useState(0);
@@ -14,6 +21,11 @@ export function PublicPoll({ pollId }: { pollId: string }) {
   const [stale, setStale] = useState(false);
   const activeRead = useRef<AbortController | null>(null);
   const lastSuccess = useRef<{ revision: number; receivedAt: number } | null>(null);
+  const [deletion, setDeletion] = useState<Deletion | null>(null);
+  const deleteRequest = useRef<AbortController | null>(null);
+  const deleteAttempt = useRef<(DeleteTarget & { key: string }) | null>(null);
+
+  useEffect(() => () => deleteRequest.current?.abort(), []);
 
   const applySnapshot = useCallback((response: Extract<LoadResult, { kind: "loaded" }>) => {
     const previous = lastSuccess.current;
@@ -31,12 +43,11 @@ export function PublicPoll({ pollId }: { pollId: string }) {
     let refreshTimer: number | undefined;
     let staleTimer: number | undefined;
 
-    function stop() {
-      controller.abort();
+    controller.signal.addEventListener("abort", () => {
       window.clearInterval(refreshTimer);
       window.clearTimeout(staleTimer);
       document.removeEventListener("visibilitychange", onVisibilityChange);
-    }
+    }, { once: true });
 
     function updateStaleness() {
       window.clearTimeout(staleTimer);
@@ -69,7 +80,7 @@ export function PublicPoll({ pollId }: { pollId: string }) {
       if (controller.signal.aborted) return;
 
       if (response.kind === "unavailable") {
-        stop();
+        controller.abort();
         setResult(response);
         return;
       }
@@ -85,7 +96,7 @@ export function PublicPoll({ pollId }: { pollId: string }) {
     scheduleRefresh();
     updateStaleness();
     void readSnapshot(true);
-    return stop;
+    return () => controller.abort();
   }, [pollId, attempt, applySnapshot]);
 
   const refresh = useCallback((snapshot?: Extract<LoadResult, { kind: "loaded" }>) => {
@@ -104,15 +115,56 @@ export function PublicPoll({ pollId }: { pollId: string }) {
     setAttempt((previous) => previous + 1);
   }
 
-  if (result?.kind === "loaded") {
-    return <PollView pollId={result.pollId} snapshot={result.snapshot} stale={stale} onRefresh={refresh} />;
+  async function confirmDeletion() {
+    if (!deletion || deletion.kind === "deleted" || deleteRequest.current) return;
+    const { pollId, proof } = deletion;
+    const previous = deleteAttempt.current;
+    const key = previous?.pollId === pollId && previous.proof === proof ? previous.key : privateToken();
+    deleteAttempt.current = { pollId, proof, key };
+    const controller = new AbortController();
+    deleteRequest.current = controller;
+    const deadline = performance.now() + POLL_REQUEST_DEADLINE_MS;
+    setDeletion({ ...deletion, kind: "pending" });
+
+    const retained = await loadCreatorProof(pollId);
+    if (controller.signal.aborted) return;
+    const deleted = retained === proof && await deletePoll(pollId, proof, key, controller.signal, deadline);
+    if (controller.signal.aborted) return;
+    deleteRequest.current = null;
+    if (deleted) {
+      activeRead.current?.abort();
+      deleteAttempt.current = null;
+      setResult({ kind: "unavailable" });
+      setDeletion({ kind: "deleted" });
+    } else {
+      setDeletion({ ...deletion, kind: "failed" });
+    }
+  }
+
+  // A background 404 can remove the tally while a confirmed deletion still awaits its receipt.
+  const deleteScreen = deletion?.kind === "confirm" && result?.kind !== "loaded" ? null : deletion;
+  if (result?.kind === "loaded" || deleteScreen) {
+    return (
+      <>
+        {result?.kind === "loaded" && (
+          <div hidden={deleteScreen !== null}>
+            <PollView pollId={result.pollId} snapshot={result.snapshot} stale={stale} onRefresh={refresh}
+              deleting={deleteScreen !== null}
+              onDelete={(id, proof) => setDeletion({ kind: "confirm", pollId: id, proof })}
+            />
+          </div>
+        )}
+        {deleteScreen && (
+          <DeletePoll status={deleteScreen.kind} onConfirm={confirmDeletion} onCancel={() => setDeletion(null)} />
+        )}
+      </>
+    );
   }
 
   return (
     <PollShell>
-      <div className="panel-body">
+      {result?.kind === "unavailable" ? <UnavailablePoll /> : <div className="panel-body">
         {!result && <h1 role="status">Loading poll…</h1>}
-        {result?.kind === "unavailable" && <h1>This poll is unavailable.</h1>}
         {result?.kind === "failed" && (
           <>
             <h1 className="heading">Poll unavailable</h1>
@@ -120,7 +172,7 @@ export function PublicPoll({ pollId }: { pollId: string }) {
             <div className="actions"><button tabIndex={0} type="button" className="button primary" onClick={retry}>Retry</button></div>
           </>
         )}
-      </div>
+      </div>}
     </PollShell>
   );
 }

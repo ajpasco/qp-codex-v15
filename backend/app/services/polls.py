@@ -7,7 +7,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.models import Option, Poll, PublishReceipt, Vote
+from app.models import DeleteReceipt, Option, Poll, PublishReceipt, Vote
 from app.schemas import (
     EditRequest,
     OptionSnapshot,
@@ -36,6 +36,10 @@ class InvalidOption(Exception):
 
 
 class CreatorProofRequired(Exception):
+    pass
+
+
+class InvalidDeleteKey(Exception):
     pass
 
 
@@ -156,6 +160,32 @@ def current_ballot(session: Session, poll_id: UUID) -> PollSnapshot:
     if result is None:
         raise PollUnavailable
     return result
+
+
+def delete(session: Session, poll_id: UUID, proof: str | None, key: str | None) -> None:
+    # Bind the retry to both credentials without retaining separate digests.
+    retry_digest = digest(f"{proof}:{key}") if proof is not None and key is not None else None
+    with session.begin():
+        try:
+            poll = lock_poll(session, poll_id)
+        except PollUnavailable:
+            receipt = session.get(DeleteReceipt, poll_id)
+            if receipt is not None and retry_digest is not None:
+                if compare_digest(receipt.retry_digest, retry_digest):
+                    return
+            raise
+
+        if not has_creator_proof(proof, poll.creator_proof_digest):
+            raise CreatorProofRequired
+        if retry_digest is None:
+            raise InvalidDeleteKey
+
+        publication = session.scalars(
+            select(PublishReceipt).where(PublishReceipt.share_id == poll_id)
+        ).one()
+        publication.request_digest = None
+        session.add(DeleteReceipt(poll_id=poll_id, retry_digest=retry_digest))
+        session.delete(poll)
 
 
 def edit(session: Session, poll_id: UUID, payload: object, proof: str) -> PollSnapshot:

@@ -169,6 +169,23 @@ export async function savePollEdit(
   }
 }
 
+export async function deletePoll(
+  id: string, proof: string, key: string, signal: AbortSignal, deadline: number,
+): Promise<boolean> {
+  const remaining = deadline - performance.now();
+  if (remaining <= 0) return false;
+  try {
+    return await pollRequest(
+      "/api/polls/" + encodeURIComponent(id),
+      { method: "DELETE", headers: { "X-Creator-Proof": proof, "X-Delete-Key": key }, signal },
+      async (response) => response.status === 204,
+      remaining,
+    );
+  } catch {
+    return false;
+  }
+}
+
 export async function submitVote(
   id: string, marker: string, optionId: string, signal: AbortSignal,
 ): Promise<VoteResult> {
