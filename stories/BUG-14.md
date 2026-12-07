@@ -5,7 +5,7 @@ Requirements: REQ-6 AC4
 Visible: no
 Product: no
 Files: backend/app/settings.py, backend/app/routers/polls.py, backend/tests/**
-Status: planned
+Status: done
 
 ## What
 
