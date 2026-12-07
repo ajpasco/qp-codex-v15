@@ -180,6 +180,8 @@ test("creator access is independent of marker storage and is lost when proof is 
     removal.onerror = () => reject(removal.error);
     removal.onblocked = () => reject(new Error("Browser storage was left open"));
   }));
+  await expect(button(page, "Edit poll")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: question })).toBeVisible();
   await page.reload();
   await expect(page.getByText("Allow this browser to save site data to vote.")).toBeVisible();
   await expect(button(page, "Edit poll")).toHaveCount(0);
@@ -205,8 +207,14 @@ test("publishing with blocked storage supplies no edit hint or later edit access
 
 test("a first vote rejects the open editor draft and a fresh creator view shows editing closed", async ({ page, browser }) => {
   const { url } = await publish(page);
+  const apiPath = new URL(url).pathname.replace("/p/", "/api/polls/");
   await page.goto(url);
   await openEditor(page);
+  const original = await (await page.request.get(apiPath)).json();
+  // Keep the editor on its original snapshot so the PUT exercises the server's vote lock.
+  const holdRefresh = (route: Route) => route.request().method() === "GET"
+    ? route.fulfill({ json: original }) : route.continue();
+  await page.route("**" + apiPath, holdRefresh);
   await field(page, "Question").fill("Unpublished draft");
   await field(page, "Option 1").fill("Alternate morning");
   const visitor = await browser.newPage({ viewport: page.viewportSize()! });
@@ -221,6 +229,7 @@ test("a first vote rejects the open editor draft and a fresh creator view shows 
     await expect(field(page, "Option 1")).toHaveValue("Alternate morning");
     await expect(button(page, "Save changes")).toBeDisabled();
     await expect(page).toHaveURL(url);
+    await page.unroute("**" + apiPath, holdRefresh);
     await page.reload();
     await expect(page.getByRole("heading", { name: question })).toBeVisible();
     await expect(page.getByText(editingClosed, { exact: true })).toBeVisible();
@@ -229,6 +238,62 @@ test("a first vote rejects the open editor draft and a fresh creator view shows 
   } finally {
     await visitor.close();
   }
+});
+
+test("retrying an unanswered save preserves a newer edit from another creator tab", async ({ page, context }) => {
+  const { url } = await publish(page);
+  const apiPath = new URL(url).pathname.replace("/p/", "/api/polls/");
+  await page.goto(url);
+  await openEditor(page);
+  await field(page, "Question").fill("Question from the first tab");
+  await page.route("**" + apiPath, async (route) => {
+    if (route.request().method() !== "PUT") return route.continue();
+    const saved = await route.fetch();
+    expect(saved.status()).toBe(200);
+    await route.abort();
+  });
+  await button(page, "Save changes").click();
+  await expect(page.getByRole("alert").filter({ hasText: saveFailure })).toBeVisible();
+  await page.unroute("**" + apiPath);
+
+  const second = await context.newPage();
+  try {
+    await second.goto(url);
+    await openEditor(second);
+    await expect(field(second, "Question")).toHaveValue("Question from the first tab");
+    await field(second, "Question").fill("Newer question from the second tab");
+    await field(second, "Option 1").fill("An updated option");
+    await button(second, "Save changes").click();
+    await expect(second.getByRole("heading", { name: "Newer question from the second tab" })).toBeVisible();
+    const newer = await (await page.request.get(apiPath)).json();
+
+    await button(page, "Save changes").click();
+    await expect(page.getByRole("alert").filter({ hasText: "This poll changed in another tab." })).toBeVisible();
+    await expect(field(page, "Question")).toHaveValue("Question from the first tab");
+    expect(await (await page.request.get(apiPath)).json()).toEqual(newer);
+    await button(page, "Cancel").click();
+    await expect(page.getByRole("heading", { name: "Newer question from the second tab" })).toBeVisible();
+  } finally {
+    await second.close();
+  }
+});
+
+test("a live first vote closes editing while retaining an invalid draft", async ({ page, request }) => {
+  const { url } = await publish(page);
+  const apiPath = new URL(url).pathname.replace("/p/", "/api/polls/");
+  await page.goto(url);
+  await openEditor(page);
+  await field(page, "Question").fill("");
+  await field(page, "Option 1").fill("Invalid draft kept in view");
+  const snapshot = await (await request.get(apiPath)).json();
+  const vote = await request.post(apiPath + "/votes", {
+    headers: { "X-Vote-Marker": "ab".repeat(32) }, data: { option_id: snapshot.options[0].id },
+  });
+  expect(vote.status()).toBe(200);
+  await expect(page.getByText(editingClosed, { exact: true })).toBeVisible();
+  await expect(button(page, "Save changes")).toBeDisabled();
+  await expect(field(page, "Question")).toHaveValue("");
+  await expect(field(page, "Option 1")).toHaveValue("Invalid draft kept in view");
 });
 
 test("a retired choice warns on live refresh, while a moved choice stays selected", async ({ page, browser }) => {
@@ -305,6 +370,23 @@ async function keyboardReach(page: Page, target: Locator) {
   expect(box?.height).toBeGreaterThanOrEqual(44);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize()?.width);
 }
+
+test("keyboard add and remove move focus to the appropriate option field", async ({ page }) => {
+  const { url } = await publish(page);
+  await page.goto(url);
+  await openEditor(page);
+  await keyboardReach(page, button(page, "Add option"));
+  await page.keyboard.press("Enter");
+  await expect(field(page, "Option 4")).toBeFocused();
+  await page.keyboard.insertText("Extra option");
+  await page.keyboard.press("Tab");
+  await expect(button(page, "Remove option 4")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(field(page, "Option 3")).toBeFocused();
+  await expect(field(page, "Option 3")).toHaveValue(options[2]);
+  expect(await field(page, "Option 3").evaluate((element) =>
+    element.matches(":focus-visible") && parseFloat(getComputedStyle(element).outlineWidth) > 0)).toBe(true);
+});
 
 test("the editor and its failures are accessible by keyboard", async ({ page }) => {
   const { url } = await publish(page);

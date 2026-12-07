@@ -184,3 +184,36 @@ def test_edit_can_retry_after_rollback_and_lost_acknowledgement(api):
     retry = client.put(path, headers=proof, json=EDITED)
     assert retry.status_code == 200
     assert retry.json() == saved.json() == client.get(path).json()
+
+
+def test_retry_of_an_unconfirmed_edit_cannot_replace_a_newer_ballot(api):
+    client, _ = api
+    proof = creator()
+    path = publish(client, proof)
+    original = client.get(path).json()
+    first_request = {**EDITED, "base_revision": original["revision"]}
+
+    first = client.put(path, headers=proof, json=first_request)
+    assert first.status_code == 200
+    assert first.json()["revision"] == original["revision"] + 1
+    replay = client.put(path, headers=proof, json=first_request)
+    assert replay.status_code == 200
+    assert replay.json() == first.json()
+
+    newer = client.put(path, headers=proof, json={
+        "question": "When should we meet?", "options": ["Second", "First", "Tomorrow"],
+        "base_revision": first.json()["revision"],
+    })
+    assert newer.status_code == 200
+    assert newer.json()["revision"] == first.json()["revision"] + 1
+
+    replay = client.put(path, headers=proof, json=first_request)
+    assert replay.status_code == 409
+    assert replay.json() == {"detail": "edit_conflict"}
+    assert client.get(path).json() == newer.json()
+
+    option_id = newer.json()["options"][0]["id"]
+    assert post_vote(client, path, option_id, voter()).status_code == 200
+    closed = client.put(path, headers=proof, json=first_request)
+    assert closed.status_code == 409
+    assert closed.json() == {"detail": "editing_closed"}
