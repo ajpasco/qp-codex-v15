@@ -3,7 +3,13 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-from pydantic import SecretStr, ValidationError, ValidationInfo, field_validator
+from pydantic import (
+    AnyHttpUrl,
+    SecretStr,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+)
 from pydantic_settings import BaseSettings
 
 from app.revision import REVISION_FILENAME, is_release_sha
@@ -77,10 +83,10 @@ class Settings(DatabaseSettings):
             info.data.get("app_env") == "production" or url.hostname not in LOOPBACK
         ):
             raise ValueError("use HTTPS in production")
-        default_port = 443 if url.scheme == "https" else 80
-        if url.port == default_port:
-            return value.rsplit(":", 1)[0]
-        return value
+        browser_url = AnyHttpUrl(value)
+        if browser_url.path != "/" or not browser_url.host or is_placeholder_host(browser_url.host):
+            raise ValueError("use a canonical origin")
+        return str(browser_url).removesuffix("/")
 
     @field_validator("release_sha")
     @classmethod
