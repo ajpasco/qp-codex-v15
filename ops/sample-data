@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(dirname "$0")/local-only"
+
+origin=${PUBLIC_ORIGIN:-http://127.0.0.1:3000}
+if [[ ! $origin =~ ^http://(127\.0\.0\.1|localhost):[0-9]+$ ]]; then
+    printf 'Set PUBLIC_ORIGIN to the local Next.js origin with its port.\n' >&2
+    exit 1
+fi
+
+if [[ ${1:-} == --edit && $# == 1 ]]; then
+    # Publish through the browser so each creator proof stays in that browser's storage.
+    cd "$(dirname "$0")/../frontend"
+    exec node --input-type=module - "$origin" <<'JS'
+import { chromium } from "@playwright/test";
+
+const origin = process.argv[2];
+const browser = await chromium.launch({ headless: false });
+try {
+    const creator = await browser.newContext({ baseURL: origin });
+    async function publish(question, options) {
+        const page = await creator.newPage();
+        await page.goto("/");
+        await page.getByRole("textbox", { name: "Question", exact: true }).fill(question);
+        for (const [index, option] of options.entries()) {
+            if (index >= 2) await page.getByRole("button", { name: "Add option" }).click();
+            await page.getByRole("textbox", { name: `Option ${index + 1}`, exact: true }).fill(option);
+        }
+        await page.getByRole("button", { name: "Publish poll" }).click();
+        await page.getByRole("link", { name: "Open poll" }).click();
+        return page;
+    }
+
+    const closed = await publish("When should we hold the garden cleanup?", ["Friday", "Saturday"]);
+    await closed.getByRole("radio", { name: "Saturday" }).check();
+    await closed.getByRole("button", { name: "Submit vote" }).click();
+    await closed.getByText("Editing is closed because voting has started.").waitFor();
+    const editable = await publish(
+        "When should we hold the neighborhood book swap?",
+        ["Saturday morning", "Saturday afternoon", "Sunday morning", "Sunday afternoon"],
+    );
+    await editable.getByRole("button", { name: "Edit poll" }).waitFor();
+    console.log(`Editable poll: ${editable.url()}\nVoting started: ${closed.url()}`);
+    console.log("On the book-swap tab, open Delete poll and choose Cancel to keep the ballot.");
+    console.log("Open the garden-cleanup link in a separate browser while keeping the creator tab open.");
+    console.log("Confirm Delete poll in the creator tab and watch the other browser show that the poll is unavailable.");
+    console.log("Quit the sample Chromium window to end the demo.");
+    await new Promise((resolve) => browser.once("disconnected", resolve));
+} finally {
+    await browser.close();
+}
+JS
+fi
+
+if (( $# > 0 )); then
+    printf 'Usage: bash ops/sample-data [--edit]\n' >&2
+    exit 2
+fi
+
+share_id=$(node -p 'require("node:crypto").randomUUID()')
+publish_key=$(openssl rand -hex 32)
+curl --fail --silent --show-error --max-time 10 \
+    --header 'Content-Type: application/json' \
+    --header "X-Publish-Key: $publish_key" \
+    --data "{\"share_id\":\"$share_id\",\"question\":\"When should we hold the neighborhood book swap?\",\"options\":[\"Saturday morning\",\"Sunday afternoon\"]}" \
+    "$origin/api/polls" >/dev/null
+
+poll_api="$origin/api/polls/$share_id"
+sample_votes=$(curl --fail --silent --show-error --max-time 10 "$poll_api" | node -e '
+    const { options } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    for (const option of [options[0], options[0], options[1]]) console.log(option.id);
+')
+while IFS= read -r option_id; do
+    marker=$(openssl rand -hex 32)
+    curl --fail --silent --show-error --max-time 10 \
+        --header 'Content-Type: application/json' \
+        --header "X-Vote-Marker: $marker" \
+        --data "{\"option_id\":\"$option_id\"}" \
+        "$poll_api/votes" >/dev/null
+done <<< "$sample_votes"
+
+printf 'Sample poll: %s/p/%s\n' "$origin" "$share_id"
+printf '%s\n' \
+    'Open the link in two browser profiles. Vote in one and watch both tallies update.' \
+    'In one profile, use the browser network tools to go offline while keeping the poll open.' \
+    'After ten seconds, look for “Counts may be out of date.” beside the retained counts.' \
+    'Return the browser to online mode and watch the warning clear.'
