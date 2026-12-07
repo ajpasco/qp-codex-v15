@@ -47,6 +47,10 @@ class EditingClosed(Exception):
     pass
 
 
+class EditRevisionRequired(Exception):
+    pass
+
+
 class EditConflict(Exception):
     def __init__(self, revision: int):
         self.revision = revision
@@ -201,8 +205,10 @@ def edit(session: Session, poll_id: UUID, payload: object, proof: str) -> PollSn
             select(Option).where(Option.poll_id == poll_id).order_by(Option.position)
         ).all()
         if ballot.question != poll.question or ballot.options != [option.label for option in existing]:
-            # An identical retry can read the current ballot. A stale edit cannot change it.
+            # Omitting the revision permits a change only to the initial ballot.
             if ballot.base_revision != poll.revision:
+                if "base_revision" not in ballot.model_fields_set:
+                    raise EditRevisionRequired
                 raise EditConflict(poll.revision)
             by_label = {option.label: option for option in existing}
             for position, label in enumerate(ballot.options):

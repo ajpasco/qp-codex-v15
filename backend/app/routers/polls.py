@@ -136,6 +136,8 @@ def edit_poll(
         raise HTTPException(403, "creator_proof_required") from exc
     except polls.EditingClosed as exc:
         raise HTTPException(409, "editing_closed") from exc
+    except polls.EditRevisionRequired:
+        return JSONResponse({"errors": {"ballot": "missing"}}, status_code=422)
     except polls.EditConflict as exc:
         raise HTTPException(409, "edit_conflict", headers={"ETag": f'"{exc.revision}"'}) from exc
 

@@ -46,14 +46,12 @@ def test_edit_uses_shared_ballot_validation_and_returns_public_snapshot(api):
         ({"question": "When?", "options": ["First", "Second", "Third", "Fourth", "Fifth", "Sixth"]},
          {"options": "option_count"}),
     ]:
-        result = client.put(path, headers=proof, json={**ballot, "base_revision": original["revision"]})
+        result = client.put(path, headers=proof, json=ballot)
         assert result.status_code == 422
         assert result.json() == {"errors": expected}
         assert client.get(path).json() == original
 
-    changed = client.put(path, headers=proof, json={
-        "question": " Which time? ", "options": EDITED["options"], "base_revision": original["revision"],
-    })
+    changed = client.put(path, headers=proof, json={"question": " Which time? ", "options": EDITED["options"]})
     assert changed.status_code == 200
     assert changed.headers["cache-control"] == "no-store"
     snapshot = changed.json()
@@ -115,7 +113,7 @@ def test_vote_and_edit_serialize_on_the_poll(api, first):
             assert release.wait(10)
 
     def edit():
-        return client.put(path, headers=proof, json={**EDITED, "base_revision": original["revision"]})
+        return client.put(path, headers=proof, json=EDITED)
 
     def vote_for(option):
         return post_vote(client, path, option, voter())
@@ -175,16 +173,15 @@ def test_edit_can_retry_after_rollback_and_lost_acknowledgement(api):
     proof = creator()
     path = publish(client, proof)
     original = client.get(path).json()
-    payload = {**EDITED, "base_revision": original["revision"]}
     with psycopg.connect(database) as connection:
         connection.execute("ALTER TABLE polls ADD CONSTRAINT force_edit_rollback CHECK (revision = 1)")
-    assert client.put(path, headers=proof, json=payload).status_code == 500
+    assert client.put(path, headers=proof, json=EDITED).status_code == 500
     assert client.get(path).json() == original
     with psycopg.connect(database) as connection:
         connection.execute("ALTER TABLE polls DROP CONSTRAINT force_edit_rollback")
-    saved = client.put(path, headers=proof, json=payload)
+    saved = client.put(path, headers=proof, json=EDITED)
     assert saved.status_code == 200
-    retry = client.put(path, headers=proof, json=payload)
+    retry = client.put(path, headers=proof, json=EDITED)
     assert retry.status_code == 200
     assert retry.json() == saved.json() == client.get(path).json()
 
@@ -224,7 +221,7 @@ def test_retry_of_an_unconfirmed_edit_cannot_replace_a_newer_ballot(api):
 
 
 @pytest.mark.parametrize("revision", [{}, {"base_revision": None}, {"base_revision": True}])
-def test_an_edit_requires_a_valid_base_revision(api, revision):
+def test_changed_edits_after_revision_one_require_a_valid_base_revision(api, revision):
     client, _ = api
     proof = creator()
     path = publish(client, proof)
@@ -235,3 +232,17 @@ def test_an_edit_requires_a_valid_base_revision(api, revision):
     rejected = client.put(path, headers=proof, json={**ORIGINAL, **revision})
     assert rejected.status_code == 422
     assert client.get(path).json() == newer.json()
+
+
+def test_a_revisionless_edit_can_replay_the_current_ballot(api):
+    client, _ = api
+    proof = creator()
+    path = publish(client, proof)
+    original = client.get(path).json()
+    saved = client.put(path, headers=proof, json={**EDITED, "base_revision": original["revision"]})
+    assert saved.status_code == 200
+    assert saved.json()["revision"] == original["revision"] + 1
+
+    replay = client.put(path, headers=proof, json=EDITED)
+    assert replay.status_code == 200
+    assert replay.json() == saved.json() == client.get(path).json()
