@@ -72,3 +72,13 @@ class PublishReceipt(Base):
     publish_key_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
     share_id: Mapped[UUID]
     request_digest: Mapped[str | None] = mapped_column(String(64))
+
+
+class DeleteReceipt(Base):
+    __tablename__ = "delete_receipts"
+
+    poll_id: Mapped[UUID] = mapped_column(
+        ForeignKey("publish_receipts.share_id", name="fk_delete_receipts_share"),
+        primary_key=True,
+    )
+    retry_digest: Mapped[str] = mapped_column(String(64))

@@ -25,3 +25,5 @@ STR-2 QA also saw the system font on the ballot in place of Rubik for the questi
 STR-3 QA reproduced the system-font mismatch on the live and stale tally, including different question wrapping at 390 and 1280 pixels. Include both tally states in the typography check.
 
 STR-4 QA found the same font mismatch in the edit form. Include the editor at both widths.
+
+STR-5 QA found the same font mismatch in deletion confirmation and success. Include both states at 390 and 1280 pixels.

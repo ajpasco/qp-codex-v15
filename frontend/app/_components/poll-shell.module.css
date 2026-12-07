@@ -1,0 +1,4 @@
+.unavailableIcon {
+  background: var(--muted);
+  color: var(--blue);
+}

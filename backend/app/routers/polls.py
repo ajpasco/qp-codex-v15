@@ -156,3 +156,24 @@ def vote(
         raise HTTPException(404, "poll_unavailable") from exc
     except polls.InvalidOption as exc:
         return JSONResponse({"detail": "invalid_option", "snapshot": exc.ballot.model_dump(mode="json")}, status_code=409)
+
+
+@router.delete("/{poll_id}", status_code=204, response_class=Response)
+def delete_poll(poll_id: ShareId, request: Request, session: PollSession) -> Response:
+    if not same_origin(request):
+        raise HTTPException(403, "cross_origin")
+    proof = request.headers.get("x-creator-proof", "")
+    key = request.headers.get("x-delete-key", "")
+    try:
+        polls.delete(
+            session, poll_id,
+            proof if PRIVATE_KEY.fullmatch(proof) else None,
+            key if PRIVATE_KEY.fullmatch(key) else None,
+        )
+    except polls.PollUnavailable as exc:
+        raise HTTPException(404, "poll_unavailable") from exc
+    except polls.CreatorProofRequired as exc:
+        raise HTTPException(403, "creator_proof_required") from exc
+    except polls.InvalidDeleteKey as exc:
+        raise HTTPException(422, "invalid_delete_key") from exc
+    return Response(status_code=204)

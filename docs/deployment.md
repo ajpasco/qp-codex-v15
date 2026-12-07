@@ -45,9 +45,11 @@ Rehearse the current and incoming API packages against the migrated schema befor
 
 Once the poll journeys are present, exercise them on the actual HTTPS URL in current desktop Chrome, Android Chrome, macOS Safari and iOS Safari. Keep the device, browser, revision and result in the acceptance record.
 
-1. **JRN-1, create and share.** Enter a question and two options. Force a service failure or disconnect after entering the draft, confirm the failure message and retained entries, then retry. Copy the successful link, navigate to it directly from a second profile, and verify the question, option order and zero counts.
+1. **JRN-1, create and share.** Enter a question and two options. Temporarily fail the publication request or disconnect the browser before submitting. Verify “We couldn't confirm publication. Try again.” and the retained question and options. Restore the connection and retry. Copy the successful link, navigate to it directly from a second profile, and verify the question, option order and zero counts.
 2. **JRN-2, vote and follow.** Keep the same poll open in separate Chrome and Safari profiles. Submit one vote and record elapsed time until the other browser shows the updated tally. Require at most five seconds with no reload. Refresh and open a second tab in the voting profile, then try a concurrent or retried submission and verify it produces only one counted vote. Verify the total equals the sum of the options.
-3. **JRN-3, edit or delete.** Use a fresh poll to edit before the first vote and confirm that the existing link reflects the edit. Vote and verify editing closes. Delete from the creating browser, then confirm the open viewer and a direct navigation to the deleted link both show “This poll is unavailable.”
+3. **JRN-3, edit or delete.** Use a fresh poll to edit before the first vote and confirm that the existing link reflects the edit. Vote and verify editing closes. In the creating browser, open **Delete poll** and cancel once. Verify the poll and counts remain available. Confirm deletion and check that the creating browser shows “Poll deleted.” and both the open viewer and direct navigation show “This poll is unavailable.”
+
+Run the same journeys before handoff with `bash checks/lint && bash checks/types && bash checks/test`. The test check builds both packages and exercises the journeys in isolated browser profiles. Run `E2E_BROWSER=webkit bash checks/test` to rehearse with Playwright's WebKit engine. For a manual local deletion walkthrough with creator proof, run `APP_ENV=development bash ops/sample-data --edit` against the local services.
 
 ## Restore and roll back
 
@@ -59,7 +61,50 @@ For database recovery, stop new writes and drain transactions. Preserve the stop
 pg_restore --exit-on-error --no-owner --dbname=service=quick_poll_recovery /protected/backups/ARCHIVE.dump
 ```
 
-1. Inspect the restore in isolation. Verify the Alembic revision, row counts and constraints. Apply reviewed forward migrations to the recovery target if its chosen app revision needs them.
-2. Reconcile by primary key against the stopped source. Carry over every committed poll created after the dump, edited questions, option IDs, ordering and labels, creator proofs, poll revisions, votes, and publish and delete receipts. Apply committed deletions and clear erased poll content and dependent votes. Keep snapshots and comparisons private.
-3. Compare the recovered application rows and constraints to the source. Verify through the recovered API that live links have the expected ballot and counts and every deleted share ID returns 404. Confirm recorded choices and receipt replay behavior. Once the journeys land, rehearse using create, edit, vote and delete commits made after the dump.
-4. Switch traffic and reopen writes only after reconciliation and revision, health and journey verification. If the source cannot establish the final committed state, keep the restored copy offline and bring the recovery decision to the founder.
+1. Inspect the restore in isolation. Verify the Alembic revision, row counts and constraints. Apply reviewed forward migrations to bring the recovery target to the same schema as the stopped source.
+2. Reconcile the five application tables to the stopped source using the procedure below. It replaces the restored rows in one transaction, so post-backup creates and edits are present and deleted content and votes are removed.
+3. Compare every application row in primary-key order, then start the recovered API on a private origin. Verify readiness and revision, the current ballots and counts for live links, the recorded choice and creator permissions for a retained browser, and 404s for every share ID in `delete_receipts`. With known rehearsal keys, verify that a matching delete retry returns 204 and a deleted publication retry returns 410.
+4. Switch traffic and reopen writes after reconciliation and revision, health and journey verification succeed. If the source cannot establish the final committed state, keep the restored copy offline and bring the recovery decision to the founder.
+
+### Reconcile and compare application rows
+
+Use private PostgreSQL service entries named `quick_poll_stopped` for the drained source and `quick_poll_recovery` for the isolated restore target. Verify the database endpoints and schema before running the transaction that replaces the target rows. Use a protected working directory. The row files contain ballot text, anonymous proof digests and private receipt digests.
+
+```sh
+set -eu
+umask 077
+reconcile_dir=$(mktemp -d /protected/recovery/reconcile.XXXXXXXX)
+cd "$reconcile_dir"
+mkdir source recovered
+cat > export.sql <<'SQL'
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+\copy (SELECT * FROM public.polls ORDER BY id) TO 'polls.rows'
+\copy (SELECT * FROM public.options ORDER BY id) TO 'options.rows'
+\copy (SELECT * FROM public.votes ORDER BY poll_id, marker_digest) TO 'votes.rows'
+\copy (SELECT * FROM public.publish_receipts ORDER BY publish_key_digest) TO 'publish_receipts.rows'
+\copy (SELECT * FROM public.delete_receipts ORDER BY poll_id) TO 'delete_receipts.rows'
+COMMIT;
+SQL
+
+(cd source && psql service=quick_poll_stopped -X -v ON_ERROR_STOP=1 -f ../export.sql)
+psql service=quick_poll_recovery -X -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+TRUNCATE public.votes, public.options, public.polls, public.publish_receipts, public.delete_receipts;
+\copy public.polls FROM 'source/polls.rows'
+\copy public.options FROM 'source/options.rows'
+\copy public.votes FROM 'source/votes.rows'
+\copy public.publish_receipts FROM 'source/publish_receipts.rows'
+\copy public.delete_receipts FROM 'source/delete_receipts.rows'
+SET CONSTRAINTS ALL IMMEDIATE;
+COMMIT;
+SQL
+(cd recovered && psql service=quick_poll_recovery -X -v ON_ERROR_STOP=1 -f ../export.sql)
+for table in polls options votes publish_receipts delete_receipts; do
+    cmp -s "source/$table.rows" "recovered/$table.rows" || {
+        printf 'Recovery rows differ for %s\n' "$table" >&2
+        exit 1
+    }
+done
+```
+
+Run the disposable rehearsal through `bash checks/test` before using this procedure. The rehearsal takes a dump with two polls, then publishes another poll, edits and votes on a surviving poll, and deletes a poll with a prior vote. It restores the older dump into a separate database, replaces the application rows from the drained source, compares the complete rows, and verifies live counts, retained proofs, revisions and receipt replays through the recovered API. Remove the temporary reconciliation exports after verification according to the host's protected-data retention policy.

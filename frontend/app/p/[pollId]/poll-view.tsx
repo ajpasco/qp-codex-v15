@@ -8,21 +8,30 @@ import styles from "./public-poll.module.css";
 import { usePollAccess } from "./use-poll-access";
 import { VotingBallot } from "./voting-ballot";
 
-export function PollView({ pollId, snapshot, stale, onRefresh }: {
+export function PollView({ pollId, snapshot, stale, onRefresh, deleting, onDelete, onProofLost }: {
   pollId: string;
   snapshot: PollSnapshot;
   stale: boolean;
   onRefresh: (snapshot?: { kind: "loaded"; pollId: string; snapshot: PollSnapshot }) => void;
+  deleting: boolean;
+  onDelete: (pollId: string, proof: string) => void;
+  onProofLost: () => void;
 }) {
   const refresh = useCallback((updated?: PollSnapshot) => {
     onRefresh(updated && { kind: "loaded", pollId, snapshot: updated });
   }, [onRefresh, pollId]);
   const [draft, setDraft] = useState<PollSnapshot | null>(null);
   const closeEditor = useCallback(() => setDraft(null), []);
-  const { voting, creatorProof, clearCreatorProof } = usePollAccess(pollId, refresh, closeEditor);
+  const closeManagement = useCallback(() => {
+    closeEditor();
+    onProofLost();
+  }, [closeEditor, onProofLost]);
+  const { voting, creatorProof, clearCreatorProof } = usePollAccess(pollId, refresh, closeManagement);
   const [editingLocked, setEditingLocked] = useState(false);
   const returnFocus = useRef<"edit" | "question" | null>(null);
   const editButton = useRef<HTMLButtonElement>(null);
+  const deleteButton = useRef<HTMLButtonElement>(null);
+  const restoreDeleteFocus = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const { question, options } = snapshot;
   const total = options.reduce((sum, option) => sum + option.count, 0);
@@ -35,6 +44,12 @@ export function PollView({ pollId, snapshot, stale, onRefresh }: {
     returnFocus.current = null;
     target?.focus();
   }, [editorOpen]);
+
+  useEffect(() => {
+    if (deleting || !restoreDeleteFocus.current) return;
+    restoreDeleteFocus.current = false;
+    (deleteButton.current ?? heading.current)?.focus();
+  }, [deleting]);
 
   async function openEditor() {
     const stored = await loadCreatorProof(pollId);
@@ -66,11 +81,20 @@ export function PollView({ pollId, snapshot, stale, onRefresh }: {
             {!editorOpen && creatorProof && (
               <section className={styles.management} aria-labelledby="management-heading">
                 <h2 id="management-heading">Manage poll</h2>
-                {closed ? <Notice tone="warn">{editingClosed}</Notice> : (
-                  <button tabIndex={0} className="button" type="button" ref={editButton} onClick={openEditor}>
-                    <Icon name="edit" />Edit poll
+                {closed && <Notice tone="warn">{editingClosed}</Notice>}
+                <div className={styles.managementActions}>
+                  {!closed && (
+                    <button tabIndex={0} className="button" type="button" ref={editButton} onClick={openEditor}>
+                      <Icon name="edit" />Edit poll
+                    </button>
+                  )}
+                  <button tabIndex={0} className="button" type="button" ref={deleteButton} onClick={() => {
+                    restoreDeleteFocus.current = true;
+                    onDelete(pollId, creatorProof);
+                  }}>
+                    <Icon name="trash" />Delete poll
                   </button>
-                )}
+                </div>
               </section>
             )}
           </div>

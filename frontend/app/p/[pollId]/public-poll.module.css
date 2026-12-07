@@ -51,3 +51,25 @@
   padding-top: 16px;
   border-top: 1px solid var(--edge);
 }
+
+.managementActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.deleteIcon {
+  background: #fff1f2;
+  color: #92242b;
+}
+
+.deleteConfirm:not(:disabled) {
+  border-color: #b4232d;
+  background: #b4232d;
+  color: var(--white);
+}
+
+.deleteConfirm:hover:not(:disabled) {
+  border-color: #92242b;
+  background: #92242b;
+}
