@@ -210,6 +210,7 @@ def test_retry_of_an_unconfirmed_edit_cannot_replace_a_newer_ballot(api):
     replay = client.put(path, headers=proof, json=first_request)
     assert replay.status_code == 409
     assert replay.json() == {"detail": "edit_conflict"}
+    assert replay.headers["etag"] == f'"{newer.json()["revision"]}"'
     assert client.get(path).json() == newer.json()
 
     option_id = newer.json()["options"][0]["id"]
@@ -217,3 +218,31 @@ def test_retry_of_an_unconfirmed_edit_cannot_replace_a_newer_ballot(api):
     closed = client.put(path, headers=proof, json=first_request)
     assert closed.status_code == 409
     assert closed.json() == {"detail": "editing_closed"}
+
+
+@pytest.mark.parametrize("revision", [{}, {"base_revision": None}, {"base_revision": True}])
+def test_changed_edits_after_revision_one_require_a_valid_base_revision(api, revision):
+    client, _ = api
+    proof = creator()
+    path = publish(client, proof)
+    original = client.get(path).json()
+    newer = client.put(path, headers=proof, json={**EDITED, "base_revision": original["revision"]})
+    assert newer.status_code == 200
+
+    rejected = client.put(path, headers=proof, json={**ORIGINAL, **revision})
+    assert rejected.status_code == 422
+    assert client.get(path).json() == newer.json()
+
+
+def test_a_revisionless_edit_can_replay_the_current_ballot(api):
+    client, _ = api
+    proof = creator()
+    path = publish(client, proof)
+    original = client.get(path).json()
+    saved = client.put(path, headers=proof, json={**EDITED, "base_revision": original["revision"]})
+    assert saved.status_code == 200
+    assert saved.json()["revision"] == original["revision"] + 1
+
+    replay = client.put(path, headers=proof, json=EDITED)
+    assert replay.status_code == 200
+    assert replay.json() == saved.json() == client.get(path).json()

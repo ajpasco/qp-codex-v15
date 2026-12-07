@@ -205,6 +205,88 @@ test("publishing with blocked storage supplies no edit hint or later edit access
   await expect(button(page, "Edit poll")).toHaveCount(0);
 });
 
+test("publication confirms edit access only while its creator proof is retained", async ({ page }) => {
+  await page.route("**/api/polls", async (route) => {
+    const response = await route.fetch();
+    expect(response.status()).toBe(201);
+    expect(route.request().headers()["x-creator-proof"]).toBeDefined();
+    await page.evaluate(() => new Promise<void>((resolve, reject) => {
+      const removal = indexedDB.deleteDatabase("quick-poll");
+      removal.onsuccess = () => resolve();
+      removal.onerror = () => reject(removal.error);
+      removal.onblocked = () => reject(new Error("Browser storage was left open"));
+    }));
+    await route.fulfill({ response });
+  });
+  const { url } = await publish(page);
+  await expect(page.getByText("This poll was published without edit or delete access.")).toBeVisible();
+  await expect(page.getByText(editHint, { exact: false })).toHaveCount(0);
+  await page.goto(url);
+  await expect(button(page, "Submit vote")).toBeEnabled();
+  await expect(button(page, "Edit poll")).toHaveCount(0);
+});
+
+test("temporary creator-proof read failures keep the editor draft available to retry", async ({ page }) => {
+  const { url } = await publish(page);
+  await page.goto(url);
+  await openEditor(page);
+  await field(page, "Question").fill("Keep the draft through storage errors?");
+  await field(page, "Option 1").fill("Early morning");
+  await page.evaluate(() => {
+    const get = IDBObjectStore.prototype.get;
+    const { dataset } = document.documentElement;
+    dataset.proofReadFailures = "0";
+    IDBObjectStore.prototype.get = function (key) {
+      if (typeof key === "string" && key.startsWith("creator:")) {
+        dataset.proofReadFailures = String(Number(dataset.proofReadFailures) + 1);
+        throw new DOMException("Proof read failed", "UnknownError");
+      }
+      return get.call(this, key);
+    };
+    window.addEventListener("resume-proof-reads", () => { IDBObjectStore.prototype.get = get; }, { once: true });
+  });
+
+  // A background verification failed before Save was attempted.
+  await expect(page.locator("html")).toHaveAttribute("data-proof-read-failures", /^[1-9]\d*$/);
+  await expect(field(page, "Question")).toHaveValue("Keep the draft through storage errors?");
+  await button(page, "Save changes").click();
+  const warning = page.getByRole("alert").filter({ hasText: saveFailure });
+  await expect(warning).toBeVisible();
+  await expect(field(page, "Question")).toHaveValue("Keep the draft through storage errors?");
+  await expect(field(page, "Option 1")).toHaveValue("Early morning");
+
+  await page.evaluate(() => window.dispatchEvent(new Event("resume-proof-reads")));
+  await button(page, "Save changes").click();
+  await expect(page.getByRole("heading", { name: "Keep the draft through storage errors?" })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Early morning" })).toBeVisible();
+});
+
+test("clearing creator proof returns the open editor to the public poll", async ({ page }) => {
+  const { url } = await publish(page);
+  await page.goto(url);
+  await openEditor(page);
+  await field(page, "Question").fill("Private draft");
+  await page.evaluate((pollId) => new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open("quick-poll", 1);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const database = open.result;
+      const transaction = database.transaction("proofs", "readwrite");
+      transaction.objectStore("proofs").delete("creator:" + pollId);
+      transaction.oncomplete = () => { database.close(); resolve(); };
+      transaction.onabort = () => { database.close(); reject(transaction.error); };
+    };
+  }), new URL(url).pathname.split("/").pop());
+
+  const ballot = page.getByRole("heading", { name: question });
+  await expect(ballot).toBeFocused();
+  await expect(field(page, "Question")).toHaveCount(0);
+  await expect(button(page, "Save changes")).toHaveCount(0);
+  await expect(button(page, "Edit poll")).toHaveCount(0);
+  await expect(button(page, "Submit vote")).toBeEnabled();
+  await expect(page).toHaveURL(url);
+});
+
 test("a first vote rejects the open editor draft and a fresh creator view shows editing closed", async ({ page, browser }) => {
   const { url } = await publish(page);
   const apiPath = new URL(url).pathname.replace("/p/", "/api/polls/");
@@ -276,6 +358,39 @@ test("retrying an unanswered save preserves a newer edit from another creator ta
   } finally {
     await second.close();
   }
+});
+
+test("a creator can explicitly retry a stale draft using the conflict response", async ({ page }) => {
+  const { url, proof } = await publish(page);
+  const apiPath = new URL(url).pathname.replace("/p/", "/api/polls/");
+  await page.goto(url);
+  await openEditor(page);
+  await field(page, "Question").fill("Draft question to retry");
+  await field(page, "Option 1").fill("Early Saturday");
+
+  // Hold ordinary reads so the newer revision must come from the conflict response.
+  const original = await (await page.request.get(apiPath)).json();
+  await page.route("**" + apiPath, (route) => route.request().method() === "GET"
+    ? route.fulfill({ json: original }) : route.continue());
+  const otherSave = await page.request.put(apiPath, {
+    headers: { "X-Creator-Proof": proof },
+    data: { question: "Saved elsewhere", options, base_revision: original.revision },
+  });
+  expect(otherSave.status()).toBe(200);
+  await button(page, "Save changes").click();
+
+  const conflict = page.getByRole("alert").filter({ hasText: "This poll changed in another tab." });
+  await expect(conflict).toBeVisible();
+  await expect(conflict).toContainText(saveFailure);
+  await expect(field(page, "Question")).toHaveValue("Draft question to retry");
+  await expect(field(page, "Option 1")).toHaveValue("Early Saturday");
+  expect(await (await page.request.get(apiPath)).json()).toEqual(await otherSave.json());
+
+  await keyboardReach(page, button(page, "Try again"));
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Draft question to retry" })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Early Saturday" })).toBeVisible();
+  await expect(page).toHaveURL(url);
 });
 
 test("a live first vote closes editing while retaining an invalid draft", async ({ page, request }) => {
