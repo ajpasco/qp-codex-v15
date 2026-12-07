@@ -77,6 +77,9 @@ class Settings(DatabaseSettings):
             info.data.get("app_env") == "production" or url.hostname not in LOOPBACK
         ):
             raise ValueError("use HTTPS in production")
+        default_port = 443 if url.scheme == "https" else 80
+        if url.port == default_port:
+            return value.rsplit(":", 1)[0]
         return value
 
     @field_validator("release_sha")
