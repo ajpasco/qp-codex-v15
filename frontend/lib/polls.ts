@@ -28,7 +28,7 @@ type EditResult =
   | { kind: "saved"; snapshot: PollSnapshot }
   | { kind: "invalid"; errors: BallotErrors }
   | { kind: "closed" }
-  | { kind: "conflict"; snapshot: PollSnapshot }
+  | { kind: "conflict"; revision: number }
   | { kind: "proof_required" }
   | { kind: "failed" };
 type VoteResult =
@@ -148,9 +148,13 @@ export async function savePollEdit(
           return { kind: "proof_required" };
         }
         if (response.status === 409) {
-          const { detail, snapshot } = await response.json();
+          const { detail } = await response.json();
           if (detail === "editing_closed") return { kind: "closed" };
-          if (detail === "edit_conflict" && snapshot) return { kind: "conflict", snapshot };
+          if (detail === "edit_conflict") {
+            const tag = /^"([1-9]\d*)"$/.exec(response.headers.get("ETag") ?? "");
+            const revision = Number(tag?.[1]);
+            if (Number.isSafeInteger(revision)) return { kind: "conflict", revision };
+          }
         }
         if (response.status === 422) {
           const { errors } = await response.json();

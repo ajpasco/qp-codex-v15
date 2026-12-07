@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
-import { canSaveProof, saveCreatorProof } from "../../lib/poll-storage";
+import { canSaveProof, loadCreatorProof, saveCreatorProof } from "../../lib/poll-storage";
 import { privateToken, publishPoll, type Publication } from "../../lib/polls";
 import { PollFields, usePollFields } from "./poll-fields";
 import { Notice, PollShell } from "./poll-shell";
@@ -56,7 +56,11 @@ export function CreatePoll() {
       }
 
       const result = await publishPoll(publication);
-      if (result.kind === "published") setShare({ path: result.path, hasProof: Boolean(publication.proof) });
+      if (result.kind === "published") {
+        const hasProof = publication.proof !== undefined
+          && (await loadCreatorProof(publication.payload.share_id)) === publication.proof;
+        setShare({ path: result.path, hasProof });
+      }
       if (result.kind === "unavailable") setUnavailable(true);
       if (result.kind === "invalid") {
         fields.setErrors(result.errors);

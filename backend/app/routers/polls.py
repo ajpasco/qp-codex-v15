@@ -137,10 +137,7 @@ def edit_poll(
     except polls.EditingClosed as exc:
         raise HTTPException(409, "editing_closed") from exc
     except polls.EditConflict as exc:
-        return JSONResponse(
-            {"detail": "edit_conflict", "snapshot": exc.ballot.model_dump(mode="json")},
-            status_code=409,
-        )
+        raise HTTPException(409, "edit_conflict", headers={"ETag": f'"{exc.revision}"'}) from exc
 
 
 @router.post("/{poll_id}/votes", response_model=VoteResponse)

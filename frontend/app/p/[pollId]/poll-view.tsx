@@ -37,7 +37,9 @@ export function PollView({ pollId, snapshot, stale, onRefresh }: {
   }, [editorOpen]);
 
   async function openEditor() {
-    if (await loadCreatorProof(pollId) !== creatorProof) {
+    const stored = await loadCreatorProof(pollId);
+    if (stored === undefined) return;
+    if (stored !== creatorProof) {
       clearCreatorProof();
       heading.current?.focus();
       return;

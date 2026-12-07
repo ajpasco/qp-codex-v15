@@ -14,7 +14,7 @@ export function EditPoll({ pollId, creatorProof, initial, votingStarted, onSaved
   votingStarted: boolean;
   onSaved: (snapshot: PollSnapshot) => void;
   onClosed: () => void;
-  onConflict: (snapshot: PollSnapshot) => void;
+  onConflict: () => void;
   onProofLost: () => void;
   onCancel: () => void;
 }) {
@@ -49,6 +49,11 @@ export function EditPoll({ pollId, creatorProof, initial, votingStarted, onSaved
     setSubmission("saving");
     const proof = await loadCreatorProof(pollId);
     if (request.signal.aborted) return;
+    if (proof === undefined) {
+      active.current = null;
+      setSubmission("failed");
+      return;
+    }
     if (proof !== creatorProof) {
       onProofLost();
       return;
@@ -66,9 +71,9 @@ export function EditPoll({ pollId, creatorProof, initial, votingStarted, onSaved
         onClosed();
         break;
       case "conflict":
-        setBaseRevision(result.snapshot.revision);
+        setBaseRevision(result.revision);
         setSubmission("conflict");
-        onConflict(result.snapshot);
+        onConflict();
         break;
       case "proof_required":
         onProofLost();

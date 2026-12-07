@@ -19,38 +19,46 @@ export function usePollAccess(pollId: string, refresh: () => void, onProofLost: 
 
   useEffect(() => {
     const lookup = new AbortController();
-    let tick: number | undefined;
+    const pendingMarker = loadVotingMarker(pollId);
+    let votingResolved = false;
     let inFlight = false;
 
-    async function initialize() {
-      const [marker, proof] = await Promise.all([loadVotingMarker(pollId), loadCreatorProof(pollId)]);
+    async function check() {
+      if (inFlight || lookup.signal.aborted) return;
+      inFlight = true;
+      const [marker, proof] = await Promise.all([
+        votingResolved ? null : pendingMarker,
+        loadCreatorProof(pollId),
+      ]);
       if (lookup.signal.aborted) return;
-      if (marker === null) setVoting({ kind: "blocked" });
-      if (marker === null && proof === null) return;
-
-      async function check() {
-        if (inFlight || lookup.signal.aborted) return;
-        inFlight = true;
-        const result = await loadPersonalPoll(pollId, marker, proof, lookup.signal);
+      if (!votingResolved && marker === null) {
+        setVoting({ kind: "blocked" });
+        votingResolved = true;
+      }
+      if (marker === null && !proof) {
         inFlight = false;
-        if (result === null || lookup.signal.aborted) return;
-
+        if (proof === null) window.clearInterval(tick);
+        return;
+      }
+      const result = await loadPersonalPoll(pollId, marker, proof ?? null, lookup.signal);
+      inFlight = false;
+      if (result === null || lookup.signal.aborted) return;
+      if (proof !== undefined) {
         window.clearInterval(tick);
         setCreatorProof(result.can_manage ? proof : null);
-        if (marker === null) return;
-        if (result.option_id === null) {
-          setVoting({ kind: "ready", marker });
-        } else {
-          setVoting({ kind: "confirmed", optionId: result.option_id });
-          refresh();
-        }
       }
-
-      tick = window.setInterval(() => { void check(); }, POLL_REFRESH_MS);
-      void check();
+      if (marker === null) return;
+      votingResolved = true;
+      if (result.option_id === null) {
+        setVoting({ kind: "ready", marker });
+      } else {
+        setVoting({ kind: "confirmed", optionId: result.option_id });
+        refresh();
+      }
     }
 
-    void initialize();
+    const tick = window.setInterval(check, POLL_REFRESH_MS);
+    void check();
     return () => {
       lookup.abort();
       window.clearInterval(tick);
@@ -67,7 +75,7 @@ export function usePollAccess(pollId: string, refresh: () => void, onProofLost: 
       inFlight = true;
       const stored = await loadCreatorProof(pollId);
       inFlight = false;
-      if (!stopped && stored !== creatorProof) clearCreatorProof();
+      if (!stopped && stored !== undefined && stored !== creatorProof) clearCreatorProof();
     }
 
     const tick = window.setInterval(checkStoredProof, POLL_REFRESH_MS);

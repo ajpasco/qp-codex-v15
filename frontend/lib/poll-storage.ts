@@ -81,7 +81,8 @@ export function saveCreatorProof(shareId: string, proof: string): Promise<boolea
   return verifiedWrite("creator:" + shareId, proof);
 }
 
-export async function loadCreatorProof(pollId: string): Promise<string | null> {
+// An unreadable store is undefined. A successful read without valid proof is null.
+export async function loadCreatorProof(pollId: string): Promise<string | null | undefined> {
   try {
     const database = await openProofs();
     try {
@@ -91,7 +92,7 @@ export async function loadCreatorProof(pollId: string): Promise<string | null> {
       database.close();
     }
   } catch {
-    return null;
+    return undefined;
   }
 }
 
