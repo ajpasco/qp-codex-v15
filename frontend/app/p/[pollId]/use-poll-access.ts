@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { loadCreatorProof, loadVotingMarker } from "../../../lib/poll-storage";
 import { loadPersonalPoll, POLL_REFRESH_MS } from "../../../lib/polls";
@@ -9,9 +9,13 @@ export type VotingAccess =
   | { kind: "ready"; marker: string }
   | { kind: "confirmed"; optionId: string };
 
-export function usePollAccess(pollId: string, refresh: () => void) {
+export function usePollAccess(pollId: string, refresh: () => void, onProofLost: () => void) {
   const [voting, setVoting] = useState<VotingAccess>({ kind: "checking" });
   const [creatorProof, setCreatorProof] = useState<string | null>(null);
+  const clearCreatorProof = useCallback(() => {
+    setCreatorProof(null);
+    onProofLost();
+  }, [onProofLost]);
 
   useEffect(() => {
     const lookup = new AbortController();
@@ -63,7 +67,7 @@ export function usePollAccess(pollId: string, refresh: () => void) {
       inFlight = true;
       const stored = await loadCreatorProof(pollId);
       inFlight = false;
-      if (!stopped && stored !== creatorProof) setCreatorProof(null);
+      if (!stopped && stored !== creatorProof) clearCreatorProof();
     }
 
     const tick = window.setInterval(checkStoredProof, POLL_REFRESH_MS);
@@ -73,7 +77,7 @@ export function usePollAccess(pollId: string, refresh: () => void) {
       window.clearInterval(tick);
       document.removeEventListener("visibilitychange", checkStoredProof);
     };
-  }, [pollId, creatorProof]);
+  }, [pollId, creatorProof, clearCreatorProof]);
 
-  return { voting, creatorProof, clearCreatorProof: () => setCreatorProof(null) };
+  return { voting, creatorProof, clearCreatorProof };
 }

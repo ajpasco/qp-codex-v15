@@ -28,7 +28,8 @@ type EditResult =
   | { kind: "saved"; snapshot: PollSnapshot }
   | { kind: "invalid"; errors: BallotErrors }
   | { kind: "closed" }
-  | { kind: "conflict" }
+  | { kind: "conflict"; snapshot: PollSnapshot }
+  | { kind: "proof_required" }
   | { kind: "failed" };
 type VoteResult =
   | { kind: "confirmed"; optionId: string }
@@ -143,10 +144,13 @@ export async function savePollEdit(
       },
       async (response) => {
         if (response.ok) return { kind: "saved", snapshot: await response.json() };
+        if (response.status === 403 && (await response.json()).detail === "creator_proof_required") {
+          return { kind: "proof_required" };
+        }
         if (response.status === 409) {
-          const { detail } = await response.json();
+          const { detail, snapshot } = await response.json();
           if (detail === "editing_closed") return { kind: "closed" };
-          if (detail === "edit_conflict") return { kind: "conflict" };
+          if (detail === "edit_conflict" && snapshot) return { kind: "conflict", snapshot };
         }
         if (response.status === 422) {
           const { errors } = await response.json();

@@ -70,7 +70,7 @@ class PublishRequest(PollBallot):
 
 
 class EditRequest(PollBallot):
-    base_revision: Annotated[int, Field(strict=True, ge=1)] | None = None
+    base_revision: Annotated[int, Field(strict=True, ge=1)]
 
 
 class PublishResponse(BaseModel):

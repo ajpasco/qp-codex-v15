@@ -44,7 +44,8 @@ class EditingClosed(Exception):
 
 
 class EditConflict(Exception):
-    pass
+    def __init__(self, ballot: PollSnapshot):
+        self.ballot = ballot
 
 
 def digest(value: str) -> str:
@@ -171,8 +172,8 @@ def edit(session: Session, poll_id: UUID, payload: object, proof: str) -> PollSn
         ).all()
         if ballot.question != poll.question or ballot.options != [option.label for option in existing]:
             # An identical retry can read the current ballot. A stale edit cannot change it.
-            if ballot.base_revision is not None and ballot.base_revision != poll.revision:
-                raise EditConflict
+            if ballot.base_revision != poll.revision:
+                raise EditConflict(current_ballot(session, poll_id))
             by_label = {option.label: option for option in existing}
             for position, label in enumerate(ballot.options):
                 retained = by_label.pop(label, None)
