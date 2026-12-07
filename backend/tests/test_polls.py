@@ -194,3 +194,41 @@ def test_cross_origin_publish_is_rejected(polls):
     )
     assert response.status_code == 403
     assert counts(database) == [0, 0, 0]
+
+
+@pytest.mark.parametrize(("configured_origin", "browser_origin", "other_origins"), [
+    (
+        "https://poll.test:443", "https://poll.test",
+        ("https://other.test", "http://poll.test", "https://poll.test:8443"),
+    ),
+    ("http://[::1]:80", "http://[::1]", ("http://[::1]:3000",)),
+    ("http://localhost:3000", "http://localhost:3000", ("http://localhost", "http://localhost:3001")),
+])
+def test_publish_uses_browser_serialized_origin(
+    monkeypatch, empty_database, configured_origin, browser_origin, other_origins,
+):
+    monkeypatch.setenv("APP_ENV", "test")
+    monkeypatch.setenv("PUBLIC_ORIGIN", configured_origin)
+    monkeypatch.setenv("DATABASE_URL", empty_database)
+    monkeypatch.setenv("RELEASE_SHA", "a" * 40)
+    command.upgrade(Config("alembic.ini"), "head")
+
+    payload, headers = submission(), credentials()
+    with TestClient(create_app(), base_url=browser_origin) as client:
+        for other_origin in other_origins:
+            response = client.post(
+                "/api/polls", json=payload, headers={**headers, "Origin": other_origin},
+            )
+            assert response.status_code == 403
+            assert response.json() == {"detail": "cross_origin"}
+
+        response = client.post(
+            "/api/polls", json=payload,
+            headers={**headers, "Origin": browser_origin, "Sec-Fetch-Site": "same-origin"},
+        )
+        assert response.status_code == 201
+        share_url = response.json()["share_url"]
+        assert share_url == f"/p/{payload['share_id']}"
+        public = client.get(f"/api/polls/{share_url.removeprefix('/p/')}")
+        assert public.status_code == 200
+        assert public.json()["question"] == "When?"
