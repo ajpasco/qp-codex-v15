@@ -1,7 +1,7 @@
 # BUG-12 — Show unavailable in a second creator tab after deletion
 Severity: medium
 Category: prd
-Requirements: REQ-6 AC2, REQ-6 AC3
+Requirements: REQ-4 AC3, REQ-5 AC4
 Visible: yes
 Product: yes
 Files: frontend/app/p/**, frontend/lib/polls.ts, frontend/e2e/**

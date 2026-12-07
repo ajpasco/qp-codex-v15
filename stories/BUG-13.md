@@ -1,7 +1,7 @@
 # BUG-13 — Show the spinner while deleting a poll
 Severity: low
 Category: visual
-Requirements: REQ-6 AC3
+Requirements: REQ-5 AC4
 Visible: yes
 Product: yes
 Files: frontend/app/p/**, frontend/app/globals.css, frontend/e2e/**
