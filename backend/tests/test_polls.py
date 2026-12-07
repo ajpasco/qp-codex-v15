@@ -203,6 +203,8 @@ def test_cross_origin_publish_is_rejected(polls):
     ),
     ("http://[::1]:80", "http://[::1]", ("http://[::1]:3000",)),
     ("http://localhost:3000", "http://localhost:3000", ("http://localhost", "http://localhost:3001")),
+    ("https://POLL.test:443", "https://poll.test", ("https://poll.test:8443",)),
+    ("http://localhost:03000", "http://localhost:3000", ("http://localhost:3001",)),
 ])
 def test_publish_uses_browser_serialized_origin(
     monkeypatch, empty_database, configured_origin, browser_origin, other_origins,
