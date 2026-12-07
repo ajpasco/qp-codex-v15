@@ -8,20 +8,25 @@ import styles from "./public-poll.module.css";
 import { usePollAccess } from "./use-poll-access";
 import { VotingBallot } from "./voting-ballot";
 
-export function PollView({ pollId, snapshot, stale, onRefresh, deleting, onDelete }: {
+export function PollView({ pollId, snapshot, stale, onRefresh, deleting, onDelete, onProofLost }: {
   pollId: string;
   snapshot: PollSnapshot;
   stale: boolean;
   onRefresh: (snapshot?: { kind: "loaded"; pollId: string; snapshot: PollSnapshot }) => void;
   deleting: boolean;
   onDelete: (pollId: string, proof: string) => void;
+  onProofLost: () => void;
 }) {
   const refresh = useCallback((updated?: PollSnapshot) => {
     onRefresh(updated && { kind: "loaded", pollId, snapshot: updated });
   }, [onRefresh, pollId]);
   const [draft, setDraft] = useState<PollSnapshot | null>(null);
   const closeEditor = useCallback(() => setDraft(null), []);
-  const { voting, creatorProof, clearCreatorProof } = usePollAccess(pollId, refresh, closeEditor);
+  const closeManagement = useCallback(() => {
+    closeEditor();
+    onProofLost();
+  }, [closeEditor, onProofLost]);
+  const { voting, creatorProof, clearCreatorProof } = usePollAccess(pollId, refresh, closeManagement);
   const [editingLocked, setEditingLocked] = useState(false);
   const returnFocus = useRef<"edit" | "question" | null>(null);
   const editButton = useRef<HTMLButtonElement>(null);

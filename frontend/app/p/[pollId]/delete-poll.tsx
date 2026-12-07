@@ -7,7 +7,7 @@ import styles from "./public-poll.module.css";
 export function DeletePoll({ status, onConfirm, onCancel }: {
   status: "confirm" | "pending" | "failed" | "deleted";
   onConfirm: () => void;
-  onCancel: () => void;
+  onCancel?: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
@@ -43,9 +43,11 @@ export function DeletePoll({ status, onConfirm, onCancel }: {
                 disabled={pending} onClick={onConfirm}>
                 {pending ? "Deleting…" : failed ? "Try again" : "Delete poll"}
               </button>
-              <button tabIndex={0} type="button" className="button" disabled={pending} onClick={onCancel}>
-                Cancel
-              </button>
+              {onCancel && (
+                <button tabIndex={0} type="button" className="button" disabled={pending} onClick={onCancel}>
+                  Cancel
+                </button>
+              )}
             </div>
           </>
         )}

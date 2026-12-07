@@ -12,8 +12,9 @@ import { PollView } from "./poll-view";
 
 type DeleteTarget = { pollId: string; proof: string };
 type Deletion =
-  | (DeleteTarget & { kind: "confirm" | "pending" | "failed" })
-  | { kind: "deleted" };
+  | (DeleteTarget & { kind: "confirm" })
+  | (DeleteTarget & { kind: "failed"; key: string; dismissed: boolean })
+  | { kind: "pending" | "deleted" };
 
 export function PublicPoll({ pollId }: { pollId: string }) {
   const [attempt, setAttempt] = useState(0);
@@ -23,7 +24,6 @@ export function PublicPoll({ pollId }: { pollId: string }) {
   const lastSuccess = useRef<{ revision: number; receivedAt: number } | null>(null);
   const [deletion, setDeletion] = useState<Deletion | null>(null);
   const deleteRequest = useRef<AbortController | null>(null);
-  const deleteAttempt = useRef<(DeleteTarget & { key: string }) | null>(null);
 
   useEffect(() => () => deleteRequest.current?.abort(), []);
 
@@ -115,47 +115,75 @@ export function PublicPoll({ pollId }: { pollId: string }) {
     setAttempt((previous) => previous + 1);
   }
 
+  const closeDeletionOnProofLoss = useCallback(() => {
+    setDeletion((current) => current?.kind === "confirm" || current?.kind === "failed" ? null : current);
+  }, []);
+
+  function openDeletion(pollId: string, proof: string) {
+    setDeletion((current) => {
+      if (current?.kind === "failed" && current.pollId === pollId && current.proof === proof) {
+        return { ...current, dismissed: false };
+      }
+      return { kind: "confirm", pollId, proof };
+    });
+  }
+
   async function confirmDeletion() {
-    if (!deletion || deletion.kind === "deleted" || deleteRequest.current) return;
+    if (deleteRequest.current || (deletion?.kind !== "confirm" && deletion?.kind !== "failed")) return;
     const { pollId, proof } = deletion;
-    const previous = deleteAttempt.current;
-    const key = previous?.pollId === pollId && previous.proof === proof ? previous.key : privateToken();
-    deleteAttempt.current = { pollId, proof, key };
+    const key = deletion.kind === "failed" ? deletion.key : privateToken();
     const controller = new AbortController();
     deleteRequest.current = controller;
     const deadline = performance.now() + POLL_REQUEST_DEADLINE_MS;
-    setDeletion({ ...deletion, kind: "pending" });
+    setDeletion({ kind: "pending" });
 
     const retained = await loadCreatorProof(pollId);
     if (controller.signal.aborted) return;
+    if (retained !== undefined && retained !== proof) {
+      deleteRequest.current = null;
+      setDeletion(null);
+      return;
+    }
     const deleted = retained === proof && await deletePoll(pollId, proof, key, controller.signal, deadline);
     if (controller.signal.aborted) return;
     deleteRequest.current = null;
     if (deleted) {
       activeRead.current?.abort();
-      deleteAttempt.current = null;
       setResult({ kind: "unavailable" });
       setDeletion({ kind: "deleted" });
     } else {
-      setDeletion({ ...deletion, kind: "failed" });
+      setDeletion({ kind: "failed", pollId, proof, key, dismissed: false });
     }
   }
 
-  // A background 404 can remove the tally while a confirmed deletion still awaits its receipt.
-  const deleteScreen = deletion?.kind === "confirm" && result?.kind !== "loaded" ? null : deletion;
-  if (result?.kind === "loaded" || deleteScreen) {
+  const hasPoll = result?.kind === "loaded";
+
+  function cancelDeletion() {
+    if (!hasPoll) return;
+    // Cancel can return to the ballot while the last snapshot still shows a live poll.
+    // Keep a failed attempt so a later 404 can return the creator to its retry.
+    setDeletion((current) => {
+      if (current?.kind === "failed") return { ...current, dismissed: true };
+      return current?.kind === "confirm" ? null : current;
+    });
+  }
+
+  const hideDeletion = (deletion?.kind === "confirm" && !hasPoll) ||
+    (deletion?.kind === "failed" && deletion.dismissed && hasPoll);
+  const deleteScreen = hideDeletion ? null : deletion;
+  if (hasPoll || deleteScreen) {
     return (
       <>
-        {result?.kind === "loaded" && (
+        {hasPoll && (
           <div hidden={deleteScreen !== null}>
             <PollView pollId={result.pollId} snapshot={result.snapshot} stale={stale} onRefresh={refresh}
-              deleting={deleteScreen !== null}
-              onDelete={(id, proof) => setDeletion({ kind: "confirm", pollId: id, proof })}
+              deleting={deleteScreen !== null} onDelete={openDeletion} onProofLost={closeDeletionOnProofLoss}
             />
           </div>
         )}
         {deleteScreen && (
-          <DeletePoll status={deleteScreen.kind} onConfirm={confirmDeletion} onCancel={() => setDeletion(null)} />
+          <DeletePoll status={deleteScreen.kind} onConfirm={confirmDeletion}
+            onCancel={hasPoll ? cancelDeletion : undefined} />
         )}
       </>
     );

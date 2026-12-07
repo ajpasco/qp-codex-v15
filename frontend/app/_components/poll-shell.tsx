@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import "../globals.css";
+import styles from "./poll-shell.module.css";
 
 const marks = {
   poll: <path d="M5 19h14M7 15v-3m5 3V5m5 10V8" />,
@@ -49,7 +50,7 @@ export function Notice({ children, tone }: { children: ReactNode; tone: "bad" | 
 export function UnavailablePoll() {
   return (
     <div className="panel-body">
-      <div className="panel-icon"><Icon name="alert" /></div>
+      <div className={`panel-icon ${styles.unavailableIcon}`}><Icon name="alert" /></div>
       <h1>This poll is unavailable.</h1>
     </div>
   );
