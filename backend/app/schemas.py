@@ -69,6 +69,10 @@ class PublishRequest(PollBallot):
     share_id: UUID4
 
 
+class EditRequest(PollBallot):
+    base_revision: Annotated[int, Field(strict=True, ge=1)] | None = None
+
+
 class PublishResponse(BaseModel):
     share_url: str
 

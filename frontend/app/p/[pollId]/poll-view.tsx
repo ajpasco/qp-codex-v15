@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { loadCreatorProof } from "../../../lib/poll-storage";
-import { type Ballot, formatCount, formatTotal, type PollSnapshot } from "../../../lib/polls";
+import { formatCount, formatTotal, type PollSnapshot } from "../../../lib/polls";
 import { Icon, Notice, PollShell } from "../../_components/poll-shell";
 import { EditPoll, editingClosed } from "./edit-poll";
 import styles from "./public-poll.module.css";
@@ -17,9 +17,8 @@ export function PollView({ pollId, snapshot, stale, onRefresh }: {
   const refresh = useCallback((updated?: PollSnapshot) => {
     onRefresh(updated && { kind: "loaded", pollId, snapshot: updated });
   }, [onRefresh, pollId]);
-  const { voting, creatorProof } = usePollAccess(pollId, refresh);
-  const [draft, setDraft] = useState<Ballot | null>(null);
-  const [proofCleared, setProofCleared] = useState(false);
+  const { voting, creatorProof, clearCreatorProof } = usePollAccess(pollId, refresh);
+  const [draft, setDraft] = useState<PollSnapshot | null>(null);
   const [editingLocked, setEditingLocked] = useState(false);
   const returnFocus = useRef<"edit" | "question" | null>(null);
   const editButton = useRef<HTMLButtonElement>(null);
@@ -37,11 +36,11 @@ export function PollView({ pollId, snapshot, stale, onRefresh }: {
 
   async function openEditor() {
     if (await loadCreatorProof(pollId) !== creatorProof) {
-      setProofCleared(true);
+      clearCreatorProof();
       heading.current?.focus();
       return;
     }
-    setDraft((current) => current ?? { question, options: options.map(({ label }) => label) });
+    setDraft((current) => current ?? snapshot);
   }
 
   const headerStatus = stale ? (
@@ -59,7 +58,7 @@ export function PollView({ pollId, snapshot, stale, onRefresh }: {
           <div>
             <h1 className="question" tabIndex={-1} ref={heading}>{question}</h1>
             <VotingBallot pollId={pollId} options={options} access={voting} refresh={refresh} editing={draft !== null} />
-            {!draft && creatorProof && !proofCleared && (
+            {!draft && creatorProof && (
               <section className={styles.management} aria-labelledby="management-heading">
                 <h2 id="management-heading">Manage poll</h2>
                 {closed ? <Notice tone="warn">{editingClosed}</Notice> : (
@@ -74,7 +73,7 @@ export function PollView({ pollId, snapshot, stale, onRefresh }: {
         </div>
       </div>
       {draft && (
-        <EditPoll pollId={pollId} initial={draft}
+        <EditPoll pollId={pollId} initial={draft} votingStarted={closed}
           onSaved={(updated) => {
             returnFocus.current = "question";
             refresh(updated);
@@ -84,6 +83,7 @@ export function PollView({ pollId, snapshot, stale, onRefresh }: {
             setEditingLocked(true);
             refresh();
           }}
+          onConflict={() => refresh()}
           onCancel={() => {
             returnFocus.current = "edit";
             setDraft(null);

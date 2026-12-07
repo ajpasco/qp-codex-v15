@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { fieldMessage, validateBallot, type Ballot, type BallotErrors } from "../../lib/polls";
 import { Icon } from "./poll-shell";
@@ -81,8 +81,30 @@ export function usePollFields(initial: Ballot = { question: "", options: ["", ""
   };
 }
 
-export function PollFields({ fields, readOnly }: { fields: ReturnType<typeof usePollFields>; readOnly: boolean }) {
+export function PollFields({ fields, readOnly, focusOnOptionChange = false }: {
+  fields: ReturnType<typeof usePollFields>;
+  readOnly: boolean;
+  focusOnOptionChange?: boolean;
+}) {
   const { question, setQuestion, options, changeOption, addOption, removeOption, errors } = fields;
+  const pendingFocus = useRef<number | null>(null);
+
+  useLayoutEffect(() => {
+    if (pendingFocus.current === null) return;
+    document.getElementById(`option-${pendingFocus.current}`)?.focus();
+    pendingFocus.current = null;
+  }, [options]);
+
+  function addAndFocus() {
+    if (focusOnOptionChange) pendingFocus.current = options.length;
+    addOption();
+  }
+
+  function removeAndFocus(id: number, index: number) {
+    if (focusOnOptionChange) pendingFocus.current = Math.min(index, options.length - 2);
+    removeOption(id);
+  }
+
   return (
     <>
       <PollField
@@ -103,7 +125,7 @@ export function PollFields({ fields, readOnly }: { fields: ReturnType<typeof use
               />
               <button
                 type="button" tabIndex={0} className="button icon-button" aria-label={`Remove option ${index + 1}`}
-                disabled={readOnly || options.length <= 2} onClick={() => removeOption(option.id)}
+                disabled={readOnly || options.length <= 2} onClick={() => removeAndFocus(option.id, index)}
               >
                 <Icon name="remove" />
               </button>
@@ -111,7 +133,7 @@ export function PollFields({ fields, readOnly }: { fields: ReturnType<typeof use
           ))}
         </div>
         <div className="option-actions">
-          <button tabIndex={0} type="button" className="button compact" disabled={readOnly || options.length >= 5} onClick={addOption}>
+          <button tabIndex={0} type="button" className="button compact" disabled={readOnly || options.length >= 5} onClick={addAndFocus}>
             <Icon name="plus" />Add option
           </button>
           {options.length === 2 && <p className="hint">Minimum of 2 options</p>}

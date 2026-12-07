@@ -9,9 +9,9 @@ from sqlalchemy.orm import Session
 
 from app.models import Option, Poll, PublishReceipt, Vote
 from app.schemas import (
+    EditRequest,
     OptionSnapshot,
     PersonalPoll,
-    PollBallot,
     PollSnapshot,
     PublishRequest,
     VoteResponse,
@@ -40,6 +40,10 @@ class CreatorProofRequired(Exception):
 
 
 class EditingClosed(Exception):
+    pass
+
+
+class EditConflict(Exception):
     pass
 
 
@@ -161,11 +165,14 @@ def edit(session: Session, poll_id: UUID, payload: object, proof: str) -> PollSn
         if session.scalar(select(Vote.option_id).where(Vote.poll_id == poll_id).limit(1)) is not None:
             raise EditingClosed
 
-        ballot = PollBallot.model_validate(payload)
+        ballot = EditRequest.model_validate(payload)
         existing = session.scalars(
             select(Option).where(Option.poll_id == poll_id).order_by(Option.position)
         ).all()
         if ballot.question != poll.question or ballot.options != [option.label for option in existing]:
+            # An identical retry can read the current ballot. A stale edit cannot change it.
+            if ballot.base_revision is not None and ballot.base_revision != poll.revision:
+                raise EditConflict
             by_label = {option.label: option for option in existing}
             for position, label in enumerate(ballot.options):
                 retained = by_label.pop(label, None)

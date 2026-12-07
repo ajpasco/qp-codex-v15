@@ -53,5 +53,27 @@ export function usePollAccess(pollId: string, refresh: () => void) {
     };
   }, [pollId, refresh]);
 
-  return { voting, creatorProof };
+  useEffect(() => {
+    if (creatorProof === null) return;
+    let stopped = false;
+    let inFlight = false;
+
+    async function checkStoredProof() {
+      if (inFlight || document.visibilityState !== "visible") return;
+      inFlight = true;
+      const stored = await loadCreatorProof(pollId);
+      inFlight = false;
+      if (!stopped && stored !== creatorProof) setCreatorProof(null);
+    }
+
+    const tick = window.setInterval(checkStoredProof, POLL_REFRESH_MS);
+    document.addEventListener("visibilitychange", checkStoredProof);
+    return () => {
+      stopped = true;
+      window.clearInterval(tick);
+      document.removeEventListener("visibilitychange", checkStoredProof);
+    };
+  }, [pollId, creatorProof]);
+
+  return { voting, creatorProof, clearCreatorProof: () => setCreatorProof(null) };
 }

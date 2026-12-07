@@ -136,6 +136,8 @@ def edit_poll(
         raise HTTPException(403, "creator_proof_required") from exc
     except polls.EditingClosed as exc:
         raise HTTPException(409, "editing_closed") from exc
+    except polls.EditConflict as exc:
+        raise HTTPException(409, "edit_conflict") from exc
 
 
 @router.post("/{poll_id}/votes", response_model=VoteResponse)

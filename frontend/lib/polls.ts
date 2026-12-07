@@ -28,6 +28,7 @@ type EditResult =
   | { kind: "saved"; snapshot: PollSnapshot }
   | { kind: "invalid"; errors: BallotErrors }
   | { kind: "closed" }
+  | { kind: "conflict" }
   | { kind: "failed" };
 type VoteResult =
   | { kind: "confirmed"; optionId: string }
@@ -127,7 +128,7 @@ export async function loadPersonalPoll(
 }
 
 export async function savePollEdit(
-  id: string, proof: string, ballot: Ballot, signal: AbortSignal, deadline: number,
+  id: string, proof: string, ballot: Ballot, baseRevision: number, signal: AbortSignal, deadline: number,
 ): Promise<EditResult> {
   const remaining = deadline - performance.now();
   if (remaining <= 0) return { kind: "failed" };
@@ -137,13 +138,15 @@ export async function savePollEdit(
       {
         method: "PUT",
         headers: { "Content-Type": "application/json", "X-Creator-Proof": proof },
-        body: JSON.stringify(ballot),
+        body: JSON.stringify({ ...ballot, base_revision: baseRevision }),
         signal,
       },
       async (response) => {
         if (response.ok) return { kind: "saved", snapshot: await response.json() };
-        if (response.status === 409 && (await response.json()).detail === "editing_closed") {
-          return { kind: "closed" };
+        if (response.status === 409) {
+          const { detail } = await response.json();
+          if (detail === "editing_closed") return { kind: "closed" };
+          if (detail === "edit_conflict") return { kind: "conflict" };
         }
         if (response.status === 422) {
           const { errors } = await response.json();
