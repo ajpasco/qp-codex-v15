@@ -205,6 +205,32 @@ test("publishing with blocked storage supplies no edit hint or later edit access
   await expect(button(page, "Edit poll")).toHaveCount(0);
 });
 
+test("clearing creator proof returns the open editor to the public poll", async ({ page }) => {
+  const { url } = await publish(page);
+  await page.goto(url);
+  await openEditor(page);
+  await field(page, "Question").fill("Private draft");
+  await page.evaluate((pollId) => new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open("quick-poll", 1);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const database = open.result;
+      const transaction = database.transaction("proofs", "readwrite");
+      transaction.objectStore("proofs").delete("creator:" + pollId);
+      transaction.oncomplete = () => { database.close(); resolve(); };
+      transaction.onabort = () => { database.close(); reject(transaction.error); };
+    };
+  }), new URL(url).pathname.split("/").pop());
+
+  const ballot = page.getByRole("heading", { name: question });
+  await expect(ballot).toBeFocused();
+  await expect(field(page, "Question")).toHaveCount(0);
+  await expect(button(page, "Save changes")).toHaveCount(0);
+  await expect(button(page, "Edit poll")).toHaveCount(0);
+  await expect(button(page, "Submit vote")).toBeEnabled();
+  await expect(page).toHaveURL(url);
+});
+
 test("a first vote rejects the open editor draft and a fresh creator view shows editing closed", async ({ page, browser }) => {
   const { url } = await publish(page);
   const apiPath = new URL(url).pathname.replace("/p/", "/api/polls/");
@@ -276,6 +302,39 @@ test("retrying an unanswered save preserves a newer edit from another creator ta
   } finally {
     await second.close();
   }
+});
+
+test("a creator can explicitly retry a stale draft using the conflict response", async ({ page }) => {
+  const { url, proof } = await publish(page);
+  const apiPath = new URL(url).pathname.replace("/p/", "/api/polls/");
+  await page.goto(url);
+  await openEditor(page);
+  await field(page, "Question").fill("Draft question to retry");
+  await field(page, "Option 1").fill("Early Saturday");
+
+  // Hold ordinary reads so the newer revision must come from the conflict response.
+  const original = await (await page.request.get(apiPath)).json();
+  await page.route("**" + apiPath, (route) => route.request().method() === "GET"
+    ? route.fulfill({ json: original }) : route.continue());
+  const otherSave = await page.request.put(apiPath, {
+    headers: { "X-Creator-Proof": proof },
+    data: { question: "Saved elsewhere", options, base_revision: original.revision },
+  });
+  expect(otherSave.status()).toBe(200);
+  await button(page, "Save changes").click();
+
+  const conflict = page.getByRole("alert").filter({ hasText: "This poll changed in another tab." });
+  await expect(conflict).toBeVisible();
+  await expect(conflict).toContainText(saveFailure);
+  await expect(field(page, "Question")).toHaveValue("Draft question to retry");
+  await expect(field(page, "Option 1")).toHaveValue("Early Saturday");
+  expect(await (await page.request.get(apiPath)).json()).toEqual(await otherSave.json());
+
+  await keyboardReach(page, button(page, "Try again"));
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Draft question to retry" })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Early Saturday" })).toBeVisible();
+  await expect(page).toHaveURL(url);
 });
 
 test("a live first vote closes editing while retaining an invalid draft", async ({ page, request }) => {
