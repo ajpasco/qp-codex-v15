@@ -96,7 +96,12 @@ test("rehearses create, share, edit, live voting, duplicate prevention and delet
     await confirmDialog(page);
     let pending: Route | undefined;
     let submissions = 0;
+    let holdCreatorSnapshot = false;
     await page.route("**/api/polls/*", async (route) => {
+      if (route.request().method() === "GET" && holdCreatorSnapshot) {
+        await route.fulfill({ json: counted });
+        return;
+      }
       if (route.request().method() !== "DELETE") await route.continue();
       else { pending = route; submissions++; }
     });
@@ -105,11 +110,15 @@ test("rehearses create, share, edit, live voting, duplicate prevention and delet
     await expect(button(page, "Cancel")).toBeDisabled();
     await expect.poll(() => Boolean(pending)).toBe(true);
     expect(submissions).toBe(1);
+    // A 404 on the creator page must not mask continued polling after the 204.
+    holdCreatorSnapshot = true;
     await pending!.continue();
     await expect(heading(page, "Poll deleted.")).toBeVisible();
     await expect(heading(viewer, unavailable)).toBeVisible({ timeout: 5000 });
     await viewer.reload();
     await expect(heading(viewer, unavailable)).toBeVisible();
+    await expect(page.waitForRequest((request) => request.method() === "GET" && request.url() === publicApi,
+      { timeout: 2400 })).rejects.toThrow(/Timeout/);
   } finally {
     await viewer.close();
   }
@@ -131,6 +140,29 @@ test("a poll published without proof stays public after site data becomes availa
   await page.evaluate(() => sessionStorage.setItem("storageEnabled", "true"));
   await page.reload();
   await expect(button(page, "Submit vote")).toBeEnabled();
+  await expect(button(page, "Delete poll")).toHaveCount(0);
+  await expect(tally(page).getByText("0 votes")).toBeVisible();
+});
+
+test("clearing creator proof closes deletion confirmation and returns focus to the public poll", async ({ page }) => {
+  await draft(page);
+  const url = await publish(page);
+  await openPoll(page);
+  await confirmDialog(page);
+  await page.evaluate((pollId) => new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open("quick-poll", 1);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const database = open.result;
+      const transaction = database.transaction("proofs", "readwrite");
+      transaction.objectStore("proofs").delete("creator:" + pollId);
+      transaction.oncomplete = () => { database.close(); resolve(); };
+      transaction.onabort = () => { database.close(); reject(transaction.error); };
+    };
+  }), new URL(url).pathname.split("/").pop());
+
+  await expect(heading(page, question)).toBeFocused();
+  await expect(heading(page, "Delete this poll?")).toHaveCount(0);
   await expect(button(page, "Delete poll")).toHaveCount(0);
   await expect(tally(page).getByText("0 votes")).toBeVisible();
 });
@@ -176,6 +208,7 @@ test("a lost acknowledgement resolves with the same key after a polling 404", as
     await expect(button(page, "Deleting…")).toBeDisabled();
     await expect(page.getByRole("main").getByRole("alert")).toHaveText(deleteFailure, { timeout: 11_000 });
     expect(Date.now() - started).toBeGreaterThanOrEqual(9900);
+    await expect(button(page, "Cancel")).toHaveCount(0);
     const acknowledged = page.waitForResponse((response) => response.request().method() === "DELETE");
     await button(page, "Try again").click();
     expect((await acknowledged).status()).toBe(204);
@@ -189,6 +222,42 @@ test("a lost acknowledgement resolves with the same key after a polling 404", as
   } finally {
     await viewer.close();
   }
+});
+
+test("canceling after an error keeps the retry available if the next refresh finds the poll deleted", async ({ page }) => {
+  await draft(page);
+  const url = await publish(page);
+  await openPoll(page);
+  await confirmDialog(page);
+  const api = "**" + new URL(url).pathname.replace("/p/", "/api/polls/");
+  let key: string | undefined;
+  let deliverUnavailable = false;
+  await page.route(api, async (route) => {
+    const request = route.request();
+    if (request.method() === "GET" && !deliverUnavailable) {
+      await route.fulfill({ status: 503 });
+    } else if (request.method() === "DELETE" && key === undefined) {
+      key = request.headers()["x-delete-key"];
+      expect((await route.fetch()).status()).toBe(204);
+      await route.fulfill({ status: 503 });
+    } else {
+      await route.continue();
+    }
+  });
+
+  await button(page, "Delete poll").click();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText(deleteFailure);
+  await button(page, "Cancel").click();
+  await expect(heading(page, question)).toBeVisible();
+  deliverUnavailable = true;
+  await expect(button(page, "Try again")).toBeFocused();
+  await expect(button(page, "Cancel")).toHaveCount(0);
+  const retry = page.waitForResponse((response) => response.request().method() === "DELETE");
+  await button(page, "Try again").click();
+  const acknowledgement = await retry;
+  expect(acknowledgement.request().headers()["x-delete-key"]).toBe(key);
+  expect(acknowledgement.status()).toBe(204);
+  await expect(heading(page, "Poll deleted.")).toBeFocused();
 });
 
 test("a retired publish retry ends the submission and shows the unavailable state", async ({ page }) => {
